@@ -60,4 +60,15 @@ final class FakePhotoLibraryTests: XCTestCase {
             XCTAssertEqual(id, "missing")
         }
     }
+
+    func test_assetsInRange_throwsNotAuthorized_unlessFullAccess() async throws {
+        for status in [AuthStatus.limited, .denied, .notDetermined] {
+            let lib = FakePhotoLibrary(assets: [asset("a", date(1, 1))], authStatus: status)
+            do {
+                _ = try await lib.assets(in: DateRange(start: date(1, 1), end: date(2, 1)), mediaTypes: [.image])
+                XCTFail("expected notAuthorized for \(status)")
+            } catch LibraryError.notAuthorized {
+            }
+        }
+    }
 }

@@ -29,8 +29,8 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
     }
 
     public func assets(in range: DateRange, mediaTypes: Set<MediaType>) async throws -> [AssetInfo] {
-        let status = authorizationStatus()
-        guard status == .authorized || status == .limited else { throw LibraryError.notAuthorized }
+        // Limited access would silently hide most of the library, so it is not enough.
+        guard authorizationStatus() == .authorized else { throw LibraryError.notAuthorized }
         let options = PHFetchOptions()
         options.predicate = NSPredicate(
             format: "creationDate >= %@ AND creationDate < %@",

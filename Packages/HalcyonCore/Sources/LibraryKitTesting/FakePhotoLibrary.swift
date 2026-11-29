@@ -35,8 +35,10 @@ public actor FakePhotoLibrary: PhotoLibrary {
 
     public func requestAuthorization() async -> AuthStatus { authStatus }
 
+    /// Like PhotoKitLibrary, refuses to enumerate without full access.
     public func assets(in range: DateRange, mediaTypes: Set<MediaType>) async throws -> [AssetInfo] {
-        store
+        guard authStatus == .authorized else { throw LibraryError.notAuthorized }
+        return store
             .filter { a in
                 guard let d = a.creationDate else { return false }
                 return range.contains(d) && mediaTypes.contains(a.mediaType)
@@ -45,6 +47,7 @@ public actor FakePhotoLibrary: PhotoLibrary {
     }
 
     public func assets(withIDs ids: [String]) async throws -> [AssetInfo] {
+        guard authStatus == .authorized else { throw LibraryError.notAuthorized }
         let wanted = Set(ids)
         return store.filter { wanted.contains($0.id) }
     }

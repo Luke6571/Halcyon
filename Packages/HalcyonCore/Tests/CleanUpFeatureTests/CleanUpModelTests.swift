@@ -159,6 +159,20 @@ final class CleanUpModelTests: XCTestCase {
         XCTAssertEqual(m.state, .needsAccess)
     }
 
+    func test_limitedAuthorization_showsNeedsAccess() async throws {
+        let (m, _, _) = try makeModel(authStatus: .limited)
+        await m.onAppear()
+        XCTAssertEqual(m.state, .needsAccess)
+    }
+
+    func test_analyse_notAuthorized_showsNeedsAccess() async throws {
+        // Access revoked after onAppear: the library refuses to enumerate.
+        let (m, _, _) = try makeModel(authStatus: .denied)
+        await m.analyse()
+        XCTAssertEqual(m.state, .needsAccess)
+        XCTAssertNil(m.errorMessage)
+    }
+
     func test_sortOrder_oldestFirst_reordersGroups() async throws {
         let (m, _, _) = try makeModel()
         await m.analyse()

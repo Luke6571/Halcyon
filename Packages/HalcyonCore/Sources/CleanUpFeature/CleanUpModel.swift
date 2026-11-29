@@ -50,9 +50,10 @@ public final class CleanUpModel {
         var status = library.authorizationStatus()
         if status == .notDetermined { status = await library.requestAuthorization() }
         switch status {
-        case .authorized, .limited:
+        case .authorized:
             if state == .needsAccess { state = .idle }
-        case .denied, .notDetermined:
+        case .limited, .denied, .notDetermined:
+            // Limited access would hide most duplicates, so Halcyon asks for full access.
             state = .needsAccess
         }
     }
@@ -89,8 +90,12 @@ public final class CleanUpModel {
                 ticked = []
                 keepers = [:]
                 regroup()
-                errorMessage = "Analysis failed: \(error.localizedDescription)"
-                state = .idle
+                if case LibraryError.notAuthorized = error {
+                    state = .needsAccess
+                } else {
+                    errorMessage = "Analysis failed: \(error.localizedDescription)"
+                    state = .idle
+                }
             }
         }
         task = run

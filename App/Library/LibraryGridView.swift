@@ -13,9 +13,9 @@ struct LibraryGridView: View {
     var body: some View {
         Group {
             switch status {
-            case .authorized, .limited:
+            case .authorized:
                 grid
-            case .denied:
+            case .limited, .denied:
                 PhotoAccessView()
             case .notDetermined:
                 ProgressView()
@@ -25,7 +25,7 @@ struct LibraryGridView: View {
             var current = library.authorizationStatus()
             if current == .notDetermined { current = await library.requestAuthorization() }
             status = current == .notDetermined ? .denied : current
-            guard status == .authorized || status == .limited else { return }
+            guard status == .authorized else { return }
             await load()
         }
     }
