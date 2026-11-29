@@ -11,9 +11,9 @@ final class CleanUpModelTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_700_000_000)
     private var range: DateRange { DateRange(start: t0.addingTimeInterval(-10), end: t0.addingTimeInterval(100_000)) }
 
-    private func info(_ id: String, offset: TimeInterval, size: Int64, album: Bool = false) -> AssetInfo {
+    private func info(_ id: String, offset: TimeInterval, size: Int64, album: Bool = false, fav: Bool = false) -> AssetInfo {
         AssetInfo(id: id, creationDate: t0.addingTimeInterval(offset), modificationDate: t0, mediaType: .image,
-                  pixelWidth: 512, pixelHeight: 512, fileSize: size, isFavorite: false, isScreenshot: false, isInUserAlbum: album, hasAdjustments: false)
+                  pixelWidth: 512, pixelHeight: 512, fileSize: size, isFavorite: fav, isScreenshot: false, isInUserAlbum: album, hasAdjustments: false)
     }
 
     /// Two near-duplicate pairs: (a1 keeper, b1) at t0 and (a2 keeper, b2) at t0+1000.
@@ -105,6 +105,52 @@ final class CleanUpModelTests: XCTestCase {
         XCTAssertTrue(m.groups.isEmpty)
         XCTAssertEqual(m.state, .results)
         XCTAssertNil(m.errorMessage)
+        XCTAssertEqual(m.noticeMessage, "1 items changed since the analysis and were skipped. Analyse again to refresh.")
+    }
+
+    func test_delete_skipsNewlyFavorited() async throws {
+        let (m, lib, cache) = try makeModel()
+        await m.analyse()
+        XCTAssertEqual(m.ticked, ["b1", "b2"])
+        await lib.replace(info("b1", offset: 1, size: 800, fav: true))
+        await m.deleteTicked()
+        let remaining = Set(try await lib.assets(in: range, mediaTypes: [.image]).map(\.id))
+        XCTAssertEqual(remaining, ["a1", "b1", "a2"])
+        let requests = await lib.deleteRequests
+        XCTAssertEqual(requests, [["b2"]])
+        XCTAssertFalse(m.suggestions.contains { $0.id == "b1" }, "a favorite is never suggested")
+        XCTAssertTrue(m.ticked.isEmpty)
+        XCTAssertEqual(m.noticeMessage, "1 items changed since the analysis and were skipped. Analyse again to refresh.")
+        XCTAssertNil(m.errorMessage)
+        XCTAssertTrue(try cache.labels().isEmpty, "skipped items are not recorded as user keeps")
+        XCTAssertEqual(m.state, .results)
+    }
+
+    func test_delete_skipsWhenKeeperGone() async throws {
+        let (m, lib, _) = try makeModel()
+        await m.analyse()
+        _ = try await lib.delete(ids: ["a1"])  // b1's keeper vanishes behind our back
+        await m.deleteTicked()
+        let remaining = Set(try await lib.assets(in: range, mediaTypes: [.image]).map(\.id))
+        XCTAssertEqual(remaining, ["b1", "a2"])
+        let requests = await lib.deleteRequests
+        XCTAssertEqual(requests.last, ["b2"])
+        XCTAssertFalse(m.ticked.contains("b1"))
+        XCTAssertEqual(m.noticeMessage, "1 items changed since the analysis and were skipped. Analyse again to refresh.")
+    }
+
+    func test_delete_allSkipped_doesNotCallDelete() async throws {
+        let (m, lib, _) = try makeModel()
+        await m.analyse()
+        m.toggle("b2")
+        await lib.replace(info("b1", offset: 1, size: 800, album: true))
+        await m.deleteTicked()
+        let requests = await lib.deleteRequests
+        XCTAssertTrue(requests.isEmpty)
+        XCTAssertTrue(m.ticked.isEmpty)
+        XCTAssertEqual(Set(m.suggestions.map(\.id)), ["b1", "b2"], "an album item stays shown, unticked")
+        XCTAssertNotNil(m.noticeMessage)
+        XCTAssertEqual(m.state, .results)
     }
 
     func test_deniedAuthorization_showsNeedsAccess() async throws {

@@ -40,6 +40,14 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
         return try Self.infos(from: fetched, mediaTypes: mediaTypes, albumMembers: try Self.userAlbumMemberIDs())
     }
 
+    public func assets(withIDs ids: [String]) async throws -> [AssetInfo] {
+        guard authorizationStatus() == .authorized else { throw LibraryError.notAuthorized }
+        guard !ids.isEmpty else { return [] }
+        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+        return try Self.infos(from: fetched, mediaTypes: [.image, .video, .other],
+                              albumMembers: try Self.userAlbumMemberIDs())
+    }
+
     /// Maps a fetch result to `AssetInfo`, checking for cancellation between assets.
     private static func infos(
         from fetched: PHFetchResult<PHAsset>, mediaTypes: Set<MediaType>, albumMembers: Set<String>

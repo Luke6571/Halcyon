@@ -22,6 +22,8 @@ public final class CleanUpModel {
     public private(set) var groups: [SuggestionGroup] = []
     public private(set) var ticked: Set<String> = []
     public private(set) var errorMessage: String?
+    /// Informational, not an error (e.g. items skipped because they changed since the analysis).
+    public private(set) var noticeMessage: String?
     public private(set) var unavailableCount = 0
     public private(set) var analyzedCount = 0
 
@@ -60,6 +62,7 @@ public final class CleanUpModel {
         if state == .deleting || state == .needsAccess { return }
         state = .analysing(AnalysisProgress(processed: 0, total: 0, phase: .fingerprinting))
         errorMessage = nil
+        noticeMessage = nil
         runID += 1
         let id = runID
         let cal = Calendar.current
@@ -112,24 +115,64 @@ public final class CleanUpModel {
 
     public func deleteTicked() async {
         guard state == .results, !ticked.isEmpty else { return }
-        let ids = suggestions.map(\.id).filter { ticked.contains($0) }
+        let candidates = suggestions.filter { ticked.contains($0.id) }
         state = .deleting
+
+        // Re-check against the live library: the analysis may be stale.
+        let current: [String: AssetInfo]
         do {
-            _ = try await library.delete(ids: ids)
-            let removed = Set(ids)
+            let lookup = Set(candidates.map(\.id)).union(candidates.map(\.keeperID))
+            let fresh = try await library.assets(withIDs: Array(lookup))
+            current = Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        } catch {
+            errorMessage = "Couldn't delete: \(error.localizedDescription)"
+            state = .results
+            return
+        }
+        var safe: [String] = []
+        var skipped = Set<String>()
+        var noLongerSuggestible = Set<String>()
+        for s in candidates {
+            let now = current[s.id]
+            if now == nil || now?.isFavorite == true { noLongerSuggestible.insert(s.id) }
+            if let now, !now.isFavorite, !now.isInUserAlbum, current[s.keeperID] != nil {
+                safe.append(s.id)
+            } else {
+                skipped.insert(s.id)
+            }
+        }
+        if !skipped.isEmpty {
+            ticked.subtract(skipped)
+            suggestions.removeAll { noLongerSuggestible.contains($0.id) }
+            noticeMessage = "\(skipped.count) items changed since the analysis and were skipped. Analyse again to refresh."
+        }
+        guard !safe.isEmpty else {
+            regroup()
+            state = .results
+            return
+        }
+
+        do {
+            _ = try await library.delete(ids: safe)
+            let removed = Set(safe)
             suggestions.removeAll { removed.contains($0.id) }
             ticked.subtract(removed)
-            let kept = suggestions.map(\.id).filter { !ticked.contains($0) }
+            // Only items the user chose to keep are labelled; skipped ones were not the user's choice.
+            let kept = suggestions.map(\.id).filter { !ticked.contains($0) && !skipped.contains($0) }
             try? cache.recordKeep(assetIDs: kept, source: "cleanup-untick")
             regroup()
             state = .results
         } catch LibraryError.userCancelled {
+            regroup()
             state = .results
         } catch {
             errorMessage = "Couldn't delete: \(error.localizedDescription)"
+            regroup()
             state = .results
         }
     }
+
+    public func clearNotice() { noticeMessage = nil }
 
     public func clearError() { errorMessage = nil }
 

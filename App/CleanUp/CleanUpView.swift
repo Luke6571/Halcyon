@@ -17,7 +17,10 @@ struct CleanUpView: View {
             case .analysing(let progress):
                 ProgressPanel(progress: progress)
             case .results, .deleting:
-                if model.groups.isEmpty { emptyState } else { results }
+                VStack(spacing: 0) {
+                    if let notice = model.noticeMessage { noticeBanner(notice) }
+                    if model.groups.isEmpty { emptyState } else { results }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -108,6 +111,18 @@ struct CleanUpView: View {
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
         .background(.bar)
+    }
+
+    private func noticeBanner(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "info.circle")
+            Text(text)
+            Spacer()
+            Button("Dismiss") { model.clearNotice() }.buttonStyle(.borderless)
+        }
+        .font(.callout)
+        .padding(.horizontal, 20).padding(.vertical, 8)
+        .background(.yellow.opacity(0.15))
     }
 
     private var emptyState: some View {

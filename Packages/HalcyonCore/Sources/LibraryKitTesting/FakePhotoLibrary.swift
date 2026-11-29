@@ -14,6 +14,8 @@ public actor FakePhotoLibrary: PhotoLibrary {
 
     public private(set) var thumbnailRequests: [String: Int] = [:]
     public private(set) var originalRequests: [String: Int] = [:]
+    /// The ids passed to each `delete(ids:)` call, in order.
+    public private(set) var deleteRequests: [[String]] = []
 
     public init(
         assets: [AssetInfo] = [],
@@ -42,6 +44,16 @@ public actor FakePhotoLibrary: PhotoLibrary {
             .sorted { ($0.creationDate ?? .distantPast) < ($1.creationDate ?? .distantPast) }
     }
 
+    public func assets(withIDs ids: [String]) async throws -> [AssetInfo] {
+        let wanted = Set(ids)
+        return store.filter { wanted.contains($0.id) }
+    }
+
+    /// Test hook: replaces the stored asset with the same id (e.g. it was favorited meanwhile).
+    public func replace(_ asset: AssetInfo) {
+        if let i = store.firstIndex(where: { $0.id == asset.id }) { store[i] = asset }
+    }
+
     public func thumbnail(for id: String, maxPixel: Int) async throws -> CGImage? {
         thumbnailRequests[id, default: 0] += 1
         return thumbnails[id]
@@ -54,6 +66,7 @@ public actor FakePhotoLibrary: PhotoLibrary {
     }
 
     public func delete(ids: [String]) async throws -> Set<String> {
+        deleteRequests.append(ids)
         if deleteBehavior == .cancel { throw LibraryError.userCancelled }
         let present = Set(store.map(\.id))
         let deleted = Set(ids).intersection(present)
