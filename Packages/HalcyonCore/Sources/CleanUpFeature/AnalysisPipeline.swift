@@ -1,5 +1,4 @@
 import CoreGraphics
-import CryptoKit
 import Foundation
 import AnalysisKit
 import HalcyonStore
@@ -126,15 +125,14 @@ public actor AnalysisPipeline {
 
     /// nil when the original cannot be read; that asset simply has no checksum.
     private static func checksum(_ id: String, library: any PhotoLibrary, cache: AnalysisCache) async throws -> Data? {
-        let data: Data
+        let sha: Data
         do {
-            data = try await library.originalData(for: id)
+            sha = try await library.originalSHA256(for: id)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             return nil
         }
-        let sha = Data(SHA256.hash(data: data))
         try? cache.setChecksum(assetID: id, sha256: sha)
         return sha
     }

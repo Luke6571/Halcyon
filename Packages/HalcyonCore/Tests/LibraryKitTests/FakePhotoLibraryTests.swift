@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 import LibraryKit
 import LibraryKitTesting
@@ -42,6 +43,21 @@ final class FakePhotoLibraryTests: XCTestCase {
             XCTFail("expected throw")
         } catch let e as LibraryError {
             guard case .userCancelled = e else { return XCTFail("wrong error \(e)") }
+        }
+    }
+
+    func test_originalSHA256_hashesStoredData_andCountsRequests() async throws {
+        let bytes = Data((0..<1000).map { UInt8($0 % 251) })
+        let lib = FakePhotoLibrary(assets: [asset("a", date(1, 1))], originals: ["a": bytes])
+        let sha = try await lib.originalSHA256(for: "a")
+        XCTAssertEqual(sha, Data(SHA256.hash(data: bytes)))
+        let requests = await lib.originalRequests
+        XCTAssertEqual(requests, ["a": 1])
+        do {
+            _ = try await lib.originalSHA256(for: "missing")
+            XCTFail("expected throw")
+        } catch LibraryError.unavailable(let id) {
+            XCTAssertEqual(id, "missing")
         }
     }
 }

@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 import LibraryKit
 
@@ -46,10 +47,10 @@ public actor FakePhotoLibrary: PhotoLibrary {
         return thumbnails[id]
     }
 
-    public func originalData(for id: String) async throws -> Data {
+    public func originalSHA256(for id: String) async throws -> Data {
         originalRequests[id, default: 0] += 1
         guard let data = originals[id] else { throw LibraryError.unavailable(id: id) }
-        return data
+        return Data(SHA256.hash(data: data))
     }
 
     public func delete(ids: [String]) async throws -> Set<String> {

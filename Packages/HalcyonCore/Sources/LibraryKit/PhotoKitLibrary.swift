@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import CryptoKit
 import Foundation
 import Photos
 
@@ -122,7 +123,8 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
         }
     }
 
-    public func originalData(for id: String) async throws -> Data {
+    public func originalSHA256(for id: String) async throws -> Data {
+        try Task.checkCancellation()
         guard let asset = fetchAsset(id) else { throw LibraryError.unavailable(id: id) }
         let resources = PHAssetResource.assetResources(for: asset)
         guard let index = Self.primaryResourceIndex(resources.map(\.type), for: Self.mediaType(of: asset))
@@ -130,13 +132,24 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
         let resource = resources[index]
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
-        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
-            let collector = DataCollector()
-            PHAssetResourceManager.default().requestData(for: resource, options: options) { chunk in
-                collector.append(chunk)
-            } completionHandler: { error in
-                if let error { cont.resume(throwing: error) } else { cont.resume(returning: collector.data) }
+        let request = HashingRequest()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
+                let requestID = PHAssetResourceManager.default().requestData(for: resource, options: options) { chunk in
+                    request.update(chunk)
+                } completionHandler: { error in
+                    if request.isCancelled {
+                        cont.resume(throwing: CancellationError())
+                    } else if let error {
+                        cont.resume(throwing: error)
+                    } else {
+                        cont.resume(returning: request.finalize())
+                    }
+                }
+                request.started(requestID)
             }
+        } onCancel: {
+            request.cancel()
         }
     }
 
@@ -157,10 +170,33 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
     }
 }
 
-/// Accumulates chunks delivered serially by PHAssetResourceManager.
-private final class DataCollector: @unchecked Sendable {
+/// Hashes chunks delivered by PHAssetResourceManager without buffering the whole resource,
+/// and tracks the request so it can be cancelled from any thread.
+private final class HashingRequest: @unchecked Sendable {
     private let lock = NSLock()
-    private var buffer = Data()
-    func append(_ d: Data) { lock.lock(); buffer.append(d); lock.unlock() }
-    var data: Data { lock.lock(); defer { lock.unlock() }; return buffer }
+    private var hasher = SHA256()
+    private var requestID: PHAssetResourceDataRequestID?
+    private var cancelled = false
+
+    var isCancelled: Bool { lock.withLock { cancelled } }
+
+    func update(_ chunk: Data) { lock.withLock { hasher.update(data: chunk) } }
+
+    func finalize() -> Data { lock.withLock { Data(hasher.finalize()) } }
+
+    func started(_ id: PHAssetResourceDataRequestID) {
+        let cancelNow = lock.withLock { () -> Bool in
+            requestID = id
+            return cancelled
+        }
+        if cancelNow { PHAssetResourceManager.default().cancelDataRequest(id) }
+    }
+
+    func cancel() {
+        let id = lock.withLock { () -> PHAssetResourceDataRequestID? in
+            cancelled = true
+            return requestID
+        }
+        if let id { PHAssetResourceManager.default().cancelDataRequest(id) }
+    }
 }
