@@ -1,0 +1,14 @@
+// Code signing for the Halcyon app target.
+//
+// Without a local override this falls back to ad-hoc signing ("-") so the project
+// builds on any Mac. Ad-hoc builds get a new identity on each rebuild, so macOS
+// may forget the Photos permission between builds.
+//
+// For a stable identity (and a persistent Photos permission), copy
+// Config/Local.xcconfig.example to Config/Local.xcconfig (git-ignored) and set
+// your own team id there.
+
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY = -
+
+#include? "Local.xcconfig"

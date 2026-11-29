@@ -5,3 +5,4 @@ DerivedData/
 *.xcuserstate
 Halcyon.xcodeproj
 Packages/HalcyonCore/.swiftpm/
+Config/Local.xcconfig

@@ -13,12 +13,13 @@ targets:
     type: application
     platform: macOS
     sources: [App]
+    configFiles:
+      Debug: Config/Signing.xcconfig
+      Release: Config/Signing.xcconfig
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.halcyon.app
         CODE_SIGN_ENTITLEMENTS: App/Support/Halcyon.entitlements
-        CODE_SIGN_STYLE: Automatic
-        CODE_SIGN_IDENTITY: "-"
         ENABLE_HARDENED_RUNTIME: YES
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: App/Support/Info.plist
