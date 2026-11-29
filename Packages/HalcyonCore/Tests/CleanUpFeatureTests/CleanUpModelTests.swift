@@ -19,7 +19,7 @@ final class CleanUpModelTests: XCTestCase {
     /// Two near-duplicate pairs: (a1 keeper, b1) at t0 and (a2 keeper, b2) at t0+1000.
     private func makeModel(
         deleteBehavior: FakeDeleteBehavior = .succeed, authStatus: AuthStatus = .authorized,
-        extraAssets: [AssetInfo] = []
+        extraAssets: [AssetInfo] = [], extraThumbnails: [String: CGImage] = [:]
     ) throws -> (CleanUpModel, FakePhotoLibrary, AnalysisCache) {
         let p1 = FixtureImages.noisePattern(seed: 1), p2 = FixtureImages.noisePattern(seed: 2)
         let lib = FakePhotoLibrary(
@@ -27,7 +27,8 @@ final class CleanUpModelTests: XCTestCase {
                      info("a2", offset: 1000, size: 2000), info("b2", offset: 1001, size: 1500)] + extraAssets,
             // q0.8 keeps both pairs inside the auto-tick bound (measured 0.105 and 0.176).
             thumbnails: ["a1": p1, "b1": FixtureImages.jpegRoundTrip(p1, quality: 0.8),
-                         "a2": p2, "b2": FixtureImages.jpegRoundTrip(p2, quality: 0.8)],
+                         "a2": p2, "b2": FixtureImages.jpegRoundTrip(p2, quality: 0.8)]
+                .merging(extraThumbnails) { a, _ in a },
             deleteBehavior: deleteBehavior, authStatus: authStatus)
         let cache = try AnalysisCache(path: ":memory:")
         let pipeline = AnalysisPipeline(library: lib, cache: cache, printer: FeaturePrinter())
@@ -132,14 +133,34 @@ final class CleanUpModelTests: XCTestCase {
         XCTAssertEqual(m.noticeMessage, "1 item changed since the analysis and was skipped. Analyse again to refresh.")
     }
 
+    /// Extra pair whose copy is in an album, so it starts as an untouched Maybe item.
+    private func makeModelWithMaybe() throws -> (CleanUpModel, FakePhotoLibrary, AnalysisCache) {
+        let p3 = FixtureImages.noisePattern(seed: 3)
+        return try makeModel(
+            extraAssets: [info("a3", offset: 2000, size: 900), info("c3", offset: 2001, size: 700, album: true)],
+            extraThumbnails: ["a3": p3, "c3": FixtureImages.jpegRoundTrip(p3, quality: 0.8)])
+    }
+
     func test_deleteTicked_recordsOnlyUserRemovedAsKeep() async throws {
-        // c1 pair is a borderline Maybe (starts unticked) via an album-protected copy.
-        let (m, _, cache) = try makeModel(extraAssets: [])
+        let (m, _, cache) = try makeModelWithMaybe()
         await m.analyse()
-        m.toggle("b2")           // user removes an auto-ticked item
-        m.toggle("b1"); m.toggle("b1")  // toggled off and back on: not a removal
+        XCTAssertEqual(m.maybeItems.map(\.id), ["c3"], "album copy starts as an untouched Maybe item")
+        m.toggle("b2")                  // user removes an auto-ticked item
+        m.toggle("b1"); m.toggle("b1")  // off and back on: not a removal
         await m.deleteTicked()
-        XCTAssertEqual(try cache.labels().map(\.assetID), ["b2"])
+        XCTAssertEqual(try cache.labels().map(\.assetID), ["b2"], "untouched Maybe c3 is not labelled")
+    }
+
+    func test_tabCounts_inSyncAfterDelete() async throws {
+        let (m, _, _) = try makeModelWithMaybe()
+        await m.analyse()
+        XCTAssertEqual(m.toDeleteItems.count, 2)
+        XCTAssertEqual(m.maybeItems.count, 1)
+        await m.deleteTicked()
+        XCTAssertEqual(m.toDeleteItems.count, 0)
+        XCTAssertEqual(m.maybeItems.count, 1)
+        XCTAssertEqual(m.toDeleteItems.count, m.ticked.count)
+        XCTAssertEqual(m.maybeItems.count, m.suggestions.count - m.ticked.count)
     }
 
     func test_skipNotice_plural() async throws {
