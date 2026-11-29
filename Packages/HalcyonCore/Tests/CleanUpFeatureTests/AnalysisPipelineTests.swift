@@ -1,0 +1,122 @@
+import CoreGraphics
+import XCTest
+import AnalysisKit
+import CleanUpFeature
+import HalcyonStore
+import LibraryKit
+import LibraryKitTesting
+import Recommender
+import TestSupport
+
+private final class Box<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: T
+    init(_ v: T) { value = v }
+    func mutate(_ f: (inout T) -> Void) { lock.lock(); f(&value); lock.unlock() }
+    var get: T { lock.lock(); defer { lock.unlock() }; return value }
+}
+
+final class AnalysisPipelineTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+    private var range: DateRange { DateRange(start: t0.addingTimeInterval(-10), end: t0.addingTimeInterval(100_000)) }
+
+    private func info(_ id: String, offset: TimeInterval = 0, w: Int = 512, h: Int = 512, size: Int64? = nil) -> AssetInfo {
+        AssetInfo(id: id, creationDate: t0.addingTimeInterval(offset), modificationDate: t0, mediaType: .image,
+                  pixelWidth: w, pixelHeight: h, fileSize: size, isFavorite: false, isScreenshot: false, isInUserAlbum: false)
+    }
+
+    private func pipeline(_ lib: FakePhotoLibrary, cache: AnalysisCache? = nil, maxConcurrency: Int = 4) throws -> AnalysisPipeline {
+        AnalysisPipeline(library: lib, cache: try cache ?? AnalysisCache(path: ":memory:"),
+                         printer: FeaturePrinter(), maxConcurrency: maxConcurrency)
+    }
+
+    func test_findsNearDuplicatePair_endToEnd() async throws {
+        let photo = FixtureImages.noisePattern(seed: 1)
+        let jpeg = FixtureImages.jpegRoundTrip(photo, quality: 0.5)
+        let other = FixtureImages.checkerboard()
+        let lib = FakePhotoLibrary(
+            assets: [info("a", offset: 0, size: 1000), info("b", offset: 1, size: 800), info("c", offset: 2, size: 500)],
+            thumbnails: ["a": photo, "b": jpeg, "c": other])
+        let result = try await pipeline(lib).run(range: range) { _ in }
+        XCTAssertEqual(result.analyzedCount, 3)
+        XCTAssertEqual(result.unavailableCount, 0)
+        XCTAssertEqual(result.suggestions.count, 1)
+        XCTAssertEqual(result.suggestions.first?.asset.id, "b")
+        XCTAssertEqual(result.suggestions.first?.keeperID, "a")
+        XCTAssertTrue(result.suggestions.first?.reason.hasPrefix("Near-duplicate") ?? false)
+    }
+
+    func test_secondRun_usesCache_noThumbnailRequests() async throws {
+        let photo = FixtureImages.noisePattern(seed: 1)
+        let lib = FakePhotoLibrary(assets: [info("a", size: 1), info("b", offset: 1, size: 2)],
+                                   thumbnails: ["a": photo, "b": photo])
+        let cache = try AnalysisCache(path: ":memory:")
+        let p = try pipeline(lib, cache: cache)
+        _ = try await p.run(range: range) { _ in }
+        let first = await lib.thumbnailRequests
+        XCTAssertEqual(first, ["a": 1, "b": 1])
+        let result = try await p.run(range: range) { _ in }
+        let second = await lib.thumbnailRequests
+        XCTAssertEqual(second, first)
+        XCTAssertEqual(result.analyzedCount, 2)
+        XCTAssertEqual(result.suggestions.count, 1)
+    }
+
+    func test_missingThumbnail_countsUnavailable() async throws {
+        let lib = FakePhotoLibrary(assets: [info("a", size: 1), info("gone", offset: 1, size: 2)],
+                                   thumbnails: ["a": FixtureImages.gradient()])
+        let result = try await pipeline(lib).run(range: range) { _ in }
+        XCTAssertEqual(result.unavailableCount, 1)
+        XCTAssertEqual(result.analyzedCount, 1)
+        XCTAssertTrue(result.suggestions.isEmpty)
+    }
+
+    func test_originalsOnlyFetchedForExactCandidates() async throws {
+        let same = FixtureImages.noisePattern(seed: 3)
+        let bytes = Data(repeating: 7, count: 64)
+        let lib = FakePhotoLibrary(
+            assets: [info("x1", offset: 0, w: 100, h: 100, size: 64), info("x2", offset: 1, w: 100, h: 100, size: 64),
+                     info("u1", offset: 2, w: 101, h: 100, size: 10), info("u2", offset: 3, w: 102, h: 100, size: 11)],
+            thumbnails: ["x1": same, "x2": same, "u1": FixtureImages.checkerboard(), "u2": FixtureImages.gradient()],
+            originals: ["x1": bytes, "x2": bytes])
+        let result = try await pipeline(lib).run(range: range) { _ in }
+        let originals = await lib.originalRequests
+        XCTAssertEqual(originals, ["x1": 1, "x2": 1])
+        XCTAssertEqual(result.suggestions.count, 1)
+        XCTAssertEqual(result.suggestions.first?.reason, "Exact duplicate of a photo you're keeping")
+    }
+
+    func test_cancellation_throwsCancellationError() async throws {
+        let ids = (0..<20).map { "id\($0)" }
+        let img = FixtureImages.gradient()
+        let lib = FakePhotoLibrary(assets: ids.enumerated().map { info($1, offset: Double($0), size: Int64($0)) },
+                                   thumbnails: Dictionary(uniqueKeysWithValues: ids.map { ($0, img) }))
+        let p = try pipeline(lib, maxConcurrency: 1)
+        let range = self.range
+        let task = Task {
+            while !Task.isCancelled { await Task.yield() }
+            return try await p.run(range: range) { _ in }
+        }
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("expected CancellationError")
+        } catch is CancellationError {
+        }
+    }
+
+    func test_progress_reachesTotal() async throws {
+        let img = FixtureImages.gradient()
+        let ids = ["a", "b", "c"]
+        let lib = FakePhotoLibrary(assets: ids.enumerated().map { info($1, offset: Double($0), size: Int64($0)) },
+                                   thumbnails: Dictionary(uniqueKeysWithValues: ids.map { ($0, img) }))
+        let events = Box<[AnalysisProgress]>([])
+        _ = try await pipeline(lib).run(range: range) { p in events.mutate { $0.append(p) } }
+        let all = events.get
+        let fp = all.filter { $0.phase == .fingerprinting }
+        XCTAssertGreaterThanOrEqual(fp.count, 3)
+        XCTAssertEqual(fp.last, AnalysisProgress(processed: 3, total: 3, phase: .fingerprinting))
+        XCTAssertTrue(all.contains { $0.phase == .checksumming })
+        XCTAssertEqual(all.last?.phase, .grouping)
+    }
+}

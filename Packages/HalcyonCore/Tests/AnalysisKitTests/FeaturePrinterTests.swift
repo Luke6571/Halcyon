@@ -1,4 +1,5 @@
 import XCTest
+import TestSupport
 @testable import AnalysisKit
 
 final class FeaturePrinterTests: XCTestCase {

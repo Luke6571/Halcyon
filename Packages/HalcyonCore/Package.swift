@@ -32,7 +32,12 @@ let package = Package(
             "HalcyonStore", "AnalysisKit",
             .product(name: "GRDB", package: "GRDB.swift"),
         ]),
-        .testTarget(name: "AnalysisKitTests", dependencies: ["AnalysisKit"]),
+        .target(name: "TestSupport", path: "Sources/TestSupport"),
+        .testTarget(name: "AnalysisKitTests", dependencies: ["AnalysisKit", "TestSupport"]),
+        .testTarget(name: "CleanUpFeatureTests", dependencies: [
+            "CleanUpFeature", "LibraryKitTesting", "TestSupport",
+            "LibraryKit", "AnalysisKit", "HalcyonStore", "Recommender",
+        ]),
         .testTarget(name: "RecommenderTests", dependencies: ["Recommender", "AnalysisKit", "LibraryKit"]),
     ]
 )
