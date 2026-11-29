@@ -33,5 +33,6 @@ let package = Package(
             .product(name: "GRDB", package: "GRDB.swift"),
         ]),
         .testTarget(name: "AnalysisKitTests", dependencies: ["AnalysisKit"]),
+        .testTarget(name: "RecommenderTests", dependencies: ["Recommender", "AnalysisKit", "LibraryKit"]),
     ]
 )
