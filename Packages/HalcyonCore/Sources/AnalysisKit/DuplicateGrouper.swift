@@ -13,6 +13,14 @@ public struct AnalyzedAsset: Sendable, Hashable {
         self.featurePrint = featurePrint
         self.sha256 = sha256
     }
+
+    /// Direct similarity to `other`; nil when the feature prints are not comparable.
+    public func similarity(to other: AnalyzedAsset) -> NearSimilarity? {
+        guard featurePrint.elementCount == other.featurePrint.elementCount,
+              featurePrint.data.count == other.featurePrint.data.count else { return nil }
+        return NearSimilarity(distance: featurePrint.distance(to: other.featurePrint),
+                              hamming: PerceptualHash.hamming(dHash, other.dHash))
+    }
 }
 
 public enum DuplicateKind: Sendable { case exact, near }

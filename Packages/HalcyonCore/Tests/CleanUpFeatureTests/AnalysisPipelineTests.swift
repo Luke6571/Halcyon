@@ -46,6 +46,18 @@ final class AnalysisPipelineTests: XCTestCase {
         XCTAssertTrue(result.suggestions.first?.reason.hasPrefix("Near-duplicate") ?? false)
     }
 
+    func test_loosePair_suggestedUnticked_endToEnd() async throws {
+        // seed 2 at JPEG q0.5 measures ~0.21: within the grouping bound, outside the auto-tick bound.
+        let photo = FixtureImages.noisePattern(seed: 2)
+        let lib = FakePhotoLibrary(
+            assets: [info("a", offset: 0, size: 1000), info("b", offset: 1, size: 800)],
+            thumbnails: ["a": photo, "b": FixtureImages.jpegRoundTrip(photo, quality: 0.5)])
+        let result = try await pipeline(lib).run(range: range) { _ in }
+        XCTAssertEqual(result.suggestions.map(\.id), ["b"])
+        XCTAssertEqual(result.suggestions.first?.reason, "Similar to a photo you're keeping")
+        XCTAssertEqual(result.suggestions.first?.startsTicked, false)
+    }
+
     func test_secondRun_usesCache_noThumbnailRequests() async throws {
         let photo = FixtureImages.noisePattern(seed: 1)
         let lib = FakePhotoLibrary(assets: [info("a", size: 1), info("b", offset: 1, size: 2)],

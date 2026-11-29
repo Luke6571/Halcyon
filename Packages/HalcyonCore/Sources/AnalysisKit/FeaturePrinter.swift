@@ -9,6 +9,24 @@ public enum Thresholds {
     public static let nearDuplicateDistance: Float = 0.35
     /// Maximum dHash Hamming distance for a pair to be sent on to feature-print confirmation.
     public static let dHashPrefilter = 12
+    /// A near-duplicate member starts ticked only when its direct feature-print distance to the
+    /// keeper is at most this value (and its dHash Hamming distance at most `autoTickHamming`).
+    public static let autoTickDistance: Float = 0.20
+    /// Maximum dHash Hamming distance to the keeper for a near-duplicate member to start ticked.
+    public static let autoTickHamming = 6
+}
+
+/// Direct similarity between two analysed images.
+public struct NearSimilarity: Sendable, Hashable {
+    /// Feature-print distance.
+    public let distance: Float
+    /// dHash Hamming distance.
+    public let hamming: Int
+
+    public init(distance: Float, hamming: Int) {
+        self.distance = distance
+        self.hamming = hamming
+    }
 }
 
 /// A Vision feature print stored as raw Float32 elements, so it can be persisted

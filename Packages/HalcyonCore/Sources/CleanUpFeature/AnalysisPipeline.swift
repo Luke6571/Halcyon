@@ -90,7 +90,11 @@ public actor AnalysisPipeline {
         try Task.checkCancellation()
         onProgress(AnalysisProgress(processed: 0, total: 1, phase: .grouping))
         let groups = DuplicateGrouper.group(analyzed)
-        let suggestions = Recommender.suggestions(for: groups)
+        let analyzedByID = Dictionary(analyzed.map { ($0.info.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let suggestions = Recommender.suggestions(for: groups) { keeperID, memberID in
+            guard let k = analyzedByID[keeperID], let m = analyzedByID[memberID] else { return nil }
+            return k.similarity(to: m)
+        }
         let byID = Dictionary(groups.flatMap(\.members).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var keepers: [String: AssetInfo] = [:]
         for s in suggestions { keepers[s.keeperID] = byID[s.keeperID] }

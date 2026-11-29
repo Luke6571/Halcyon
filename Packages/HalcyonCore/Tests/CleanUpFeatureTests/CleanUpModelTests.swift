@@ -25,8 +25,9 @@ final class CleanUpModelTests: XCTestCase {
         let lib = FakePhotoLibrary(
             assets: [info("a1", offset: 0, size: 1000), info("b1", offset: 1, size: 800),
                      info("a2", offset: 1000, size: 2000), info("b2", offset: 1001, size: 1500)] + extraAssets,
-            thumbnails: ["a1": p1, "b1": FixtureImages.jpegRoundTrip(p1, quality: 0.5),
-                         "a2": p2, "b2": FixtureImages.jpegRoundTrip(p2, quality: 0.5)],
+            // q0.8 keeps both pairs inside the auto-tick bound (measured 0.105 and 0.176).
+            thumbnails: ["a1": p1, "b1": FixtureImages.jpegRoundTrip(p1, quality: 0.8),
+                         "a2": p2, "b2": FixtureImages.jpegRoundTrip(p2, quality: 0.8)],
             deleteBehavior: deleteBehavior, authStatus: authStatus)
         let cache = try AnalysisCache(path: ":memory:")
         let pipeline = AnalysisPipeline(library: lib, cache: cache, printer: FeaturePrinter())
