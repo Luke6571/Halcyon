@@ -27,6 +27,7 @@ public final class CleanUpModel {
 
     private var keepers: [String: AssetInfo] = [:]
     private var task: Task<Void, Never>?
+    private var runID = 0
     private let library: any PhotoLibrary
     private let pipeline: AnalysisPipeline
     private let cache: AnalysisCache
@@ -59,22 +60,31 @@ public final class CleanUpModel {
         if state == .deleting || state == .needsAccess { return }
         state = .analysing(AnalysisProgress(processed: 0, total: 0, phase: .fingerprinting))
         errorMessage = nil
-        let range = self.range
+        runID += 1
+        let id = runID
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: range.start)
+        let endDay = cal.startOfDay(for: range.end)
+        let end = cal.date(byAdding: .day, value: 1, to: endDay) ?? endDay
+        let normalised = DateRange(start: start, end: max(start, end))
         let pipeline = self.pipeline
         let run = Task { [self] in
             do {
-                let result = try await pipeline.run(range: range) { progress in
+                let result = try await pipeline.run(range: normalised) { progress in
                     Task { @MainActor in
-                        guard case .analysing = self.state else { return }
+                        guard self.runID == id, case .analysing = self.state else { return }
                         self.state = .analysing(progress)
                     }
                 }
                 try Task.checkCancellation()
+                guard runID == id else { return }
                 apply(result)
-            } catch is CancellationError {
-                return
             } catch {
+                // Errors from a cancelled or superseded run are treated as cancellation.
+                guard runID == id, !Task.isCancelled, !(error is CancellationError) else { return }
                 suggestions = []
+                ticked = []
+                keepers = [:]
                 regroup()
                 errorMessage = "Analysis failed: \(error.localizedDescription)"
                 state = .idle
@@ -82,10 +92,11 @@ public final class CleanUpModel {
         }
         task = run
         await run.value
-        task = nil
+        if runID == id { task = nil }
     }
 
     public func cancelAnalysis() {
+        runID += 1
         task?.cancel()
         task = nil
         suggestions = []

@@ -128,4 +128,42 @@ final class CleanUpModelTests: XCTestCase {
         let remaining = try await lib.assets(in: range, mediaTypes: [.image]).count
         XCTAssertEqual(remaining, 4)
     }
+
+    func test_cancelThenReanalyseThenCancel_endsIdle() async throws {
+        let (m, _, _) = try makeModel()
+        let first = Task { await m.analyse() }
+        await Task.yield()
+        m.cancelAnalysis()
+        let second = Task { await m.analyse() }
+        await Task.yield()
+        m.cancelAnalysis()
+        await first.value
+        await second.value
+        XCTAssertEqual(m.state, .idle)
+        XCTAssertTrue(m.suggestions.isEmpty)
+        XCTAssertTrue(m.groups.isEmpty)
+        XCTAssertNil(m.errorMessage)
+    }
+
+    func test_analyse_includesWholeEndDay() async throws {
+        let cal = Calendar.current
+        let day1 = cal.startOfDay(for: t0)
+        let day2 = cal.date(byAdding: .day, value: 1, to: day1)!
+        func at(_ d: Date, _ h: Double) -> Date { d.addingTimeInterval(h * 3600) }
+        func asset(_ id: String, _ d: Date) -> AssetInfo {
+            AssetInfo(id: id, creationDate: d, modificationDate: d, mediaType: .image, pixelWidth: 512, pixelHeight: 512,
+                      fileSize: 1, isFavorite: false, isScreenshot: false, isInUserAlbum: false)
+        }
+        let lib = FakePhotoLibrary(
+            assets: [asset("early", at(day1, 0.5)), asset("late", at(day2, 23)), asset("outside", at(day2, 25))],
+            thumbnails: ["early": FixtureImages.gradient(), "late": FixtureImages.checkerboard(),
+                         "outside": FixtureImages.noisePattern(seed: 5)])
+        let cache = try AnalysisCache(path: ":memory:")
+        let m = CleanUpModel(library: lib, pipeline: AnalysisPipeline(library: lib, cache: cache, printer: FeaturePrinter()), cache: cache)
+        m.range = DateRange(start: at(day1, 12), end: at(day2, 8))
+        await m.analyse()
+        XCTAssertEqual(m.analyzedCount, 2)
+        let requested = await lib.thumbnailRequests
+        XCTAssertEqual(Set(requested.keys), ["early", "late"])
+    }
 }
