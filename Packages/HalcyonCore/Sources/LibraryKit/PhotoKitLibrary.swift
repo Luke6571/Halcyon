@@ -3,9 +3,11 @@ import CoreGraphics
 import CryptoKit
 import Foundation
 import Photos
+import os
 
 public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
     private let imageManager = PHCachingImageManager()
+    private static let log = Logger(subsystem: "com.halcyon.app", category: "library")
 
     public init() {}
 
@@ -163,10 +165,20 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
             try await PHPhotoLibrary.shared().performChanges {
                 PHAssetChangeRequest.deleteAssets(existing as NSArray)
             }
-        } catch let error as PHPhotosError where error.code == .userCancelled {
-            throw LibraryError.userCancelled
+        } catch {
+            if Self.isUserCancellation(error) { throw LibraryError.userCancelled }
+            let ns = error as NSError
+            Self.log.error("Delete failed: domain=\(ns.domain, privacy: .public) code=\(ns.code, privacy: .public)")
+            throw error
         }
         return deletedIds
+    }
+
+    /// The system delete confirmation reports Cancel as either a Photos or a Cocoa cancellation.
+    static func isUserCancellation(_ error: Error) -> Bool {
+        let ns = error as NSError
+        return (ns.domain == PHPhotosErrorDomain && ns.code == PHPhotosError.userCancelled.rawValue)
+            || (ns.domain == NSCocoaErrorDomain && ns.code == NSUserCancelledError)
     }
 }
 

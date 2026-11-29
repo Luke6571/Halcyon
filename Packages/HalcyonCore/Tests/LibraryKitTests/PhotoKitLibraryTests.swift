@@ -23,4 +23,13 @@ final class PhotoKitLibraryTests: XCTestCase {
         XCTAssertTrue(PhotoKitLibrary.hasAdjustments([.photo, .adjustmentData]))
         XCTAssertTrue(PhotoKitLibrary.hasAdjustments([.video, .fullSizeVideo]))
     }
+
+    func test_isUserCancellation_recognisesPhotosAndCocoaCancel() {
+        XCTAssertTrue(PhotoKitLibrary.isUserCancellation(
+            NSError(domain: PHPhotosErrorDomain, code: PHPhotosError.userCancelled.rawValue)))
+        XCTAssertTrue(PhotoKitLibrary.isUserCancellation(NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError)))
+        XCTAssertTrue(PhotoKitLibrary.isUserCancellation(PHPhotosError(.userCancelled)))
+        XCTAssertFalse(PhotoKitLibrary.isUserCancellation(NSError(domain: NSCocoaErrorDomain, code: NSFileNoSuchFileError)))
+        XCTAssertFalse(PhotoKitLibrary.isUserCancellation(NSError(domain: "other", code: NSUserCancelledError)))
+    }
 }
