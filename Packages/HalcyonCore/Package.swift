@@ -28,5 +28,6 @@ let package = Package(
             "LibraryKit", "AnalysisKit", "HalcyonStore", "Recommender",
         ]),
         .testTarget(name: "LibraryKitTests", dependencies: ["LibraryKit", "LibraryKitTesting"]),
+        .testTarget(name: "AnalysisKitTests", dependencies: ["AnalysisKit"]),
     ]
 )
