@@ -74,7 +74,7 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
     }
 
     public func thumbnail(for id: String, maxPixel: Int) async throws -> CGImage? {
-        guard let asset = fetchAsset(id) else { throw LibraryError.unavailable(id: id) }
+        guard let asset = fetchAsset(id) else { return nil }
         let options = PHImageRequestOptions()
         options.deliveryMode = .highQualityFormat
         options.isNetworkAccessAllowed = false

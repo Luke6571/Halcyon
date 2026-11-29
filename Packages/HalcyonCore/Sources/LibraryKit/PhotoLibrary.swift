@@ -14,7 +14,7 @@ public protocol PhotoLibrary: Sendable {
     func requestAuthorization() async -> AuthStatus
     /// Sorted by creationDate ascending.
     func assets(in range: DateRange, mediaTypes: Set<MediaType>) async throws -> [AssetInfo]
-    /// nil = no local copy.
+    /// nil = no local copy or asset no longer exists.
     func thumbnail(for id: String, maxPixel: Int) async throws -> CGImage?
     /// May download from iCloud.
     func originalData(for id: String) async throws -> Data
