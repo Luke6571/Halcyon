@@ -4,3 +4,4 @@ DerivedData/
 .build/
 *.xcuserstate
 Halcyon.xcodeproj
+Packages/HalcyonCore/.swiftpm/
