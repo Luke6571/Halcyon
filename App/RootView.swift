@@ -1,8 +1,10 @@
 import SwiftUI
+import CleanUpFeature
 import LibraryKit
 
 enum SidebarItem: String, CaseIterable, Identifiable {
     case cleanUp = "Clean Up"
+    case library = "Library"
     case train = "Train"
     case settings = "Settings"
 
@@ -11,6 +13,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .cleanUp: "sparkles"
+        case .library: "photo.on.rectangle"
         case .train: "graduationcap"
         case .settings: "gearshape"
         }
@@ -19,6 +22,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
 
 struct RootView: View {
     let library: any PhotoLibrary
+    let cleanUp: CleanUpModel
     @State private var selection: SidebarItem? = .cleanUp
 
     var body: some View {
@@ -31,6 +35,8 @@ struct RootView: View {
         } detail: {
             switch selection ?? .cleanUp {
             case .cleanUp:
+                CleanUpView(library: library, model: cleanUp)
+            case .library:
                 LibraryGridView(library: library)
             case .train, .settings:
                 Text("Coming soon").foregroundStyle(.secondary)

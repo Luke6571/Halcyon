@@ -1,0 +1,131 @@
+import XCTest
+import AnalysisKit
+import CleanUpFeature
+import HalcyonStore
+import LibraryKit
+import LibraryKitTesting
+import TestSupport
+
+@MainActor
+final class CleanUpModelTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+    private var range: DateRange { DateRange(start: t0.addingTimeInterval(-10), end: t0.addingTimeInterval(100_000)) }
+
+    private func info(_ id: String, offset: TimeInterval, size: Int64, album: Bool = false) -> AssetInfo {
+        AssetInfo(id: id, creationDate: t0.addingTimeInterval(offset), modificationDate: t0, mediaType: .image,
+                  pixelWidth: 512, pixelHeight: 512, fileSize: size, isFavorite: false, isScreenshot: false, isInUserAlbum: album)
+    }
+
+    /// Two near-duplicate pairs: (a1 keeper, b1) at t0 and (a2 keeper, b2) at t0+1000.
+    private func makeModel(
+        deleteBehavior: FakeDeleteBehavior = .succeed, authStatus: AuthStatus = .authorized,
+        extraAssets: [AssetInfo] = []
+    ) throws -> (CleanUpModel, FakePhotoLibrary, AnalysisCache) {
+        let p1 = FixtureImages.noisePattern(seed: 1), p2 = FixtureImages.noisePattern(seed: 2)
+        let lib = FakePhotoLibrary(
+            assets: [info("a1", offset: 0, size: 1000), info("b1", offset: 1, size: 800),
+                     info("a2", offset: 1000, size: 2000), info("b2", offset: 1001, size: 1500)] + extraAssets,
+            thumbnails: ["a1": p1, "b1": FixtureImages.jpegRoundTrip(p1, quality: 0.5),
+                         "a2": p2, "b2": FixtureImages.jpegRoundTrip(p2, quality: 0.5)],
+            deleteBehavior: deleteBehavior, authStatus: authStatus)
+        let cache = try AnalysisCache(path: ":memory:")
+        let pipeline = AnalysisPipeline(library: lib, cache: cache, printer: FeaturePrinter())
+        let model = CleanUpModel(library: lib, pipeline: pipeline, cache: cache)
+        model.range = range
+        return (model, lib, cache)
+    }
+
+    func test_analyse_ticksPerStartsTicked() async throws {
+        let (m, _, _) = try makeModel()
+        await m.onAppear()
+        await m.analyse()
+        XCTAssertEqual(m.state, .results)
+        XCTAssertEqual(Set(m.suggestions.map(\.id)), ["b1", "b2"])
+        XCTAssertEqual(m.ticked, Set(m.suggestions.filter(\.startsTicked).map(\.id)))
+        XCTAssertFalse(m.ticked.isEmpty)
+        XCTAssertEqual(m.groups.count, 2)
+        XCTAssertNotNil(m.groups.first?.keeper)
+    }
+
+    func test_toggle_updatesRecoverableBytes() async throws {
+        let (m, _, _) = try makeModel()
+        await m.analyse()
+        XCTAssertEqual(m.recoverableBytes, 2300)
+        m.toggle("b2")
+        XCTAssertEqual(m.recoverableBytes, 800)
+        m.toggle("b2")
+        XCTAssertEqual(m.recoverableBytes, 2300)
+    }
+
+    func test_deleteTicked_passesOnlyTickedIds() async throws {
+        let (m, lib, _) = try makeModel()
+        await m.analyse()
+        m.toggle("b2")
+        await m.deleteTicked()
+        let remaining = try await lib.assets(in: range, mediaTypes: [.image]).map(\.id)
+        XCTAssertFalse(remaining.contains("b1"))
+        XCTAssertTrue(remaining.contains("b2"))
+        XCTAssertEqual(m.suggestions.map(\.id), ["b2"])
+        XCTAssertEqual(m.groups.count, 1)
+        XCTAssertEqual(m.state, .results)
+    }
+
+    func test_deleteTicked_recordsUntickedAsKeep() async throws {
+        let (m, _, cache) = try makeModel()
+        await m.analyse()
+        m.toggle("b2")
+        XCTAssertTrue(try cache.labels().isEmpty)
+        await m.deleteTicked()
+        let labels = try cache.labels()
+        XCTAssertEqual(labels.map(\.assetID), ["b2"])
+        XCTAssertEqual(labels.first?.source, "cleanup-untick")
+    }
+
+    func test_deleteCancelled_leavesStateUntouched() async throws {
+        let (m, _, cache) = try makeModel(deleteBehavior: .cancel)
+        await m.analyse()
+        m.toggle("b2")
+        let before = (m.suggestions, m.ticked)
+        await m.deleteTicked()
+        XCTAssertEqual(m.state, .results)
+        XCTAssertEqual(m.suggestions, before.0)
+        XCTAssertEqual(m.ticked, before.1)
+        XCTAssertNil(m.errorMessage)
+        XCTAssertTrue(try cache.labels().isEmpty)
+    }
+
+    func test_deleteSkipsVanishedAssets() async throws {
+        let (m, lib, _) = try makeModel()
+        await m.analyse()
+        // b1 vanishes from the library behind our back.
+        _ = try await lib.delete(ids: ["b1"])
+        await m.deleteTicked()
+        XCTAssertTrue(m.suggestions.isEmpty)
+        XCTAssertTrue(m.groups.isEmpty)
+        XCTAssertEqual(m.state, .results)
+        XCTAssertNil(m.errorMessage)
+    }
+
+    func test_deniedAuthorization_showsNeedsAccess() async throws {
+        let (m, _, _) = try makeModel(authStatus: .denied)
+        await m.onAppear()
+        XCTAssertEqual(m.state, .needsAccess)
+    }
+
+    func test_sortOrder_oldestFirst_reordersGroups() async throws {
+        let (m, _, _) = try makeModel()
+        await m.analyse()
+        XCTAssertEqual(m.groups.compactMap(\.keeper?.id), ["a2", "a1"])
+        m.sortOrder = .oldestFirst
+        XCTAssertEqual(m.groups.compactMap(\.keeper?.id), ["a1", "a2"])
+    }
+
+    func test_deleteTicked_withNothingTicked_doesNothing() async throws {
+        let (m, lib, _) = try makeModel()
+        await m.analyse()
+        m.toggle("b1"); m.toggle("b2")
+        await m.deleteTicked()
+        let remaining = try await lib.assets(in: range, mediaTypes: [.image]).count
+        XCTAssertEqual(remaining, 4)
+    }
+}

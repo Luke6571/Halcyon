@@ -23,8 +23,11 @@ public struct AnalysisResult: Sendable {
     public let suggestions: [Suggestion]
     public let unavailableCount: Int
     public let analyzedCount: Int
+    /// keeperID -> AssetInfo, for every keeper referenced by `suggestions`.
+    public let keepers: [String: AssetInfo]
 
-    public init(suggestions: [Suggestion], unavailableCount: Int, analyzedCount: Int) {
+    public init(suggestions: [Suggestion], unavailableCount: Int, analyzedCount: Int, keepers: [String: AssetInfo] = [:]) {
+        self.keepers = keepers
         self.suggestions = suggestions
         self.unavailableCount = unavailableCount
         self.analyzedCount = analyzedCount
@@ -86,8 +89,13 @@ public actor AnalysisPipeline {
         // 3. Group and recommend.
         try Task.checkCancellation()
         onProgress(AnalysisProgress(processed: 0, total: 1, phase: .grouping))
-        let suggestions = Recommender.suggestions(for: DuplicateGrouper.group(analyzed))
-        return AnalysisResult(suggestions: suggestions, unavailableCount: unavailable, analyzedCount: analyzed.count)
+        let groups = DuplicateGrouper.group(analyzed)
+        let suggestions = Recommender.suggestions(for: groups)
+        let byID = Dictionary(groups.flatMap(\.members).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var keepers: [String: AssetInfo] = [:]
+        for s in suggestions { keepers[s.keeperID] = byID[s.keeperID] }
+        return AnalysisResult(suggestions: suggestions, unavailableCount: unavailable,
+                              analyzedCount: analyzed.count, keepers: keepers)
     }
 
     /// nil = unavailable (skipped). Only cancellation is rethrown.
