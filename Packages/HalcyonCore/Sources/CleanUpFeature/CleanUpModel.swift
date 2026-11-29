@@ -115,6 +115,7 @@ public final class CleanUpModel {
     }
 
     public func toggle(_ id: String) {
+        guard state == .results else { return }
         if ticked.contains(id) { ticked.remove(id) } else if suggestions.contains(where: { $0.id == id }) { ticked.insert(id) }
     }
 

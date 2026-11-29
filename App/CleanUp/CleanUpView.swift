@@ -92,7 +92,8 @@ struct CleanUpView: View {
 
     private var header: some View {
         let size = ByteCountFormatter.string(fromByteCount: model.recoverableBytes, countStyle: .file)
-        return Text("\(model.suggestions.count) suggested · \(size) recoverable (estimate)")
+        let unavailable = model.unavailableCount > 0 ? " · \(model.unavailableCount) unavailable offline" : ""
+        return Text("\(model.suggestions.count) suggested · \(size) recoverable (estimate)\(unavailable)")
             .font(.system(.title, design: .rounded, weight: .semibold))
     }
 
@@ -158,6 +159,7 @@ private struct GroupSection: View {
             }
             .padding(14)
         }
+        .allowsHitTesting(model.state != .deleting)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }

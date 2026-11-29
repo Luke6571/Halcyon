@@ -76,7 +76,7 @@ struct SuggestionCell: View {
 
     private var caption: String {
         switch role {
-        case .keeper: "Original"
+        case .keeper: ""  // the Keeping badge already says it
         case .member: reason ?? ""
         }
     }
