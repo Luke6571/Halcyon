@@ -28,6 +28,10 @@ let package = Package(
             "LibraryKit", "AnalysisKit", "HalcyonStore", "Recommender",
         ]),
         .testTarget(name: "LibraryKitTests", dependencies: ["LibraryKit", "LibraryKitTesting"]),
+        .testTarget(name: "HalcyonStoreTests", dependencies: [
+            "HalcyonStore", "AnalysisKit",
+            .product(name: "GRDB", package: "GRDB.swift"),
+        ]),
         .testTarget(name: "AnalysisKitTests", dependencies: ["AnalysisKit"]),
     ]
 )
