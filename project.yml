@@ -1,0 +1,42 @@
+name: Halcyon
+options:
+  deploymentTarget:
+    macOS: "15.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+packages:
+  HalcyonCore:
+    path: Packages/HalcyonCore
+targets:
+  Halcyon:
+    type: application
+    platform: macOS
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.halcyon.app
+        CODE_SIGN_ENTITLEMENTS: App/Support/Halcyon.entitlements
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: "-"
+        ENABLE_HARDENED_RUNTIME: YES
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: App/Support/Info.plist
+    info:
+      path: App/Support/Info.plist
+      properties:
+        CFBundleName: Halcyon
+        CFBundleDisplayName: Halcyon
+        LSMinimumSystemVersion: "15.0"
+        NSPhotoLibraryUsageDescription: Halcyon analyses your library on this Mac to suggest photos you may want to remove. Nothing leaves your Mac.
+    dependencies:
+      - package: HalcyonCore
+        product: LibraryKit
+      - package: HalcyonCore
+        product: AnalysisKit
+      - package: HalcyonCore
+        product: HalcyonStore
+      - package: HalcyonCore
+        product: Recommender
+      - package: HalcyonCore
+        product: CleanUpFeature

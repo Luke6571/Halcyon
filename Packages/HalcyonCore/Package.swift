@@ -1,0 +1,32 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "HalcyonCore",
+    platforms: [.macOS(.v15)],
+    products: [
+        .library(name: "LibraryKit", targets: ["LibraryKit"]),
+        .library(name: "LibraryKitTesting", targets: ["LibraryKitTesting"]),
+        .library(name: "AnalysisKit", targets: ["AnalysisKit"]),
+        .library(name: "HalcyonStore", targets: ["HalcyonStore"]),
+        .library(name: "Recommender", targets: ["Recommender"]),
+        .library(name: "CleanUpFeature", targets: ["CleanUpFeature"]),
+    ],
+    dependencies: [
+        .package(url: "https://github.com/groue/GRDB.swift", from: "7.0.0"),
+    ],
+    targets: [
+        .target(name: "LibraryKit"),
+        .target(name: "LibraryKitTesting", dependencies: ["LibraryKit"]),
+        .target(name: "AnalysisKit", dependencies: ["LibraryKit"]),
+        .target(name: "HalcyonStore", dependencies: [
+            "AnalysisKit",
+            .product(name: "GRDB", package: "GRDB.swift"),
+        ]),
+        .target(name: "Recommender", dependencies: ["AnalysisKit", "LibraryKit"]),
+        .target(name: "CleanUpFeature", dependencies: [
+            "LibraryKit", "AnalysisKit", "HalcyonStore", "Recommender",
+        ]),
+        .testTarget(name: "LibraryKitTests", dependencies: ["LibraryKit", "LibraryKitTesting"]),
+    ]
+)
