@@ -1,6 +1,7 @@
 import SwiftUI
 import CleanUpFeature
 import LibraryKit
+import Recommender
 
 struct CleanUpView: View {
     let library: any PhotoLibrary
@@ -19,7 +20,7 @@ struct CleanUpView: View {
             case .results, .deleting:
                 VStack(spacing: 0) {
                     if let notice = model.noticeMessage { noticeBanner(notice) }
-                    if model.groups.isEmpty { emptyState } else { results }
+                    if model.suggestions.isEmpty { emptyState } else { results }
                 }
             }
         }
@@ -74,16 +75,41 @@ struct CleanUpView: View {
 
     // MARK: Results
 
+    private var currentItems: [Suggestion] { model.tab == .toDelete ? model.toDeleteItems : model.maybeItems }
+
     private var results: some View {
         VStack(spacing: 0) {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16, pinnedViews: []) {
-                    header
-                    ForEach(model.groups) { group in
-                        GroupSection(library: library, model: model, group: group)
-                    }
+            VStack(alignment: .leading, spacing: 12) {
+                header
+                Picker("Results", selection: $model.tab) {
+                    Text("To Delete (\(model.toDeleteItems.count))").tag(ResultsTab.toDelete)
+                    Text("Maybe (\(model.maybeItems.count))").tag(ResultsTab.maybe)
                 }
-                .padding(20)
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 320)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 8)
+            ScrollView {
+                if currentItems.isEmpty {
+                    Text(model.tab == .toDelete ? "Nothing to delete — check Maybe" : "Nothing here")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity).padding(.top, 60)
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: SuggestionCell.side), spacing: 16, alignment: .top)],
+                              alignment: .leading, spacing: 16) {
+                        ForEach(currentItems) { s in
+                            SuggestionCell(library: library, suggestion: s, keeper: model.keeper(for: s),
+                                           ticked: model.ticked.contains(s.id)) {
+                                withAnimation(.snappy) { model.toggle(s.id) }
+                            }
+                            .transition(.scale.combined(with: .opacity))
+                        }
+                    }
+                    .padding(20)
+                    .allowsHitTesting(model.state != .deleting)
+                }
             }
             Divider()
             bottomBar
@@ -93,8 +119,8 @@ struct CleanUpView: View {
     private var header: some View {
         let size = ByteCountFormatter.string(fromByteCount: model.recoverableBytes, countStyle: .file)
         let unavailable = model.unavailableCount > 0 ? " · \(model.unavailableCount) unavailable offline" : ""
-        return Text("\(model.suggestions.count) suggested · \(size) recoverable (estimate)\(unavailable)")
-            .font(.system(.title, design: .rounded, weight: .semibold))
+        return Text("\(model.toDeleteItems.count) to delete · \(size) recoverable (estimate)\(unavailable)")
+            .font(.system(.title2, design: .rounded, weight: .semibold))
     }
 
     private var bottomBar: some View {
@@ -137,30 +163,6 @@ struct CleanUpView: View {
                 }
             }
         }
-    }
-}
-
-private struct GroupSection: View {
-    let library: any PhotoLibrary
-    let model: CleanUpModel
-    let group: SuggestionGroup
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 12) {
-                if let keeper = group.keeper {
-                    SuggestionCell(library: library, asset: keeper, role: .keeper)
-                }
-                ForEach(group.suggestions) { s in
-                    SuggestionCell(library: library, asset: s.asset,
-                                   role: .member(ticked: model.ticked.contains(s.id)),
-                                   reason: s.reason) { model.toggle(s.id) }
-                }
-            }
-            .padding(14)
-        }
-        .allowsHitTesting(model.state != .deleting)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 

@@ -10,6 +10,8 @@ public struct SuggestionGroup: Identifiable, Equatable, Sendable {
     public let suggestions: [Suggestion]
 }
 
+public enum ResultsTab: Sendable, Equatable { case toDelete, maybe }
+
 @MainActor @Observable
 public final class CleanUpModel {
     public enum State: Equatable { case needsAccess, idle, analysing(AnalysisProgress), results, deleting }
@@ -21,6 +23,7 @@ public final class CleanUpModel {
     public private(set) var suggestions: [Suggestion] = []
     public private(set) var groups: [SuggestionGroup] = []
     public private(set) var ticked: Set<String> = []
+    public var tab: ResultsTab = .toDelete
     public private(set) var errorMessage: String?
     /// Informational, not an error (e.g. items skipped because they changed since the analysis).
     public private(set) var noticeMessage: String?
@@ -28,6 +31,8 @@ public final class CleanUpModel {
     public private(set) var analyzedCount = 0
 
     private var keepers: [String: AssetInfo] = [:]
+    /// Ids that started ticked and were then toggled off by the user (the only keep labels we record).
+    private var userRemoved: Set<String> = []
     private var task: Task<Void, Never>?
     private var runID = 0
     private let library: any PhotoLibrary
@@ -45,6 +50,13 @@ public final class CleanUpModel {
     public var recoverableBytes: Int64 {
         suggestions.filter { ticked.contains($0.id) }.reduce(0) { $0 + ($1.asset.fileSize ?? 0) }
     }
+
+    /// Ticked suggestions, ordered like `groups` flattened.
+    public var toDeleteItems: [Suggestion] { groups.flatMap(\.suggestions).filter { ticked.contains($0.id) } }
+    /// Unticked suggestions, same ordering.
+    public var maybeItems: [Suggestion] { groups.flatMap(\.suggestions).filter { !ticked.contains($0.id) } }
+
+    public func keeper(for s: Suggestion) -> AssetInfo? { keepers[s.keeperID] }
 
     public func onAppear() async {
         var status = library.authorizationStatus()
@@ -116,7 +128,14 @@ public final class CleanUpModel {
 
     public func toggle(_ id: String) {
         guard state == .results else { return }
-        if ticked.contains(id) { ticked.remove(id) } else if suggestions.contains(where: { $0.id == id }) { ticked.insert(id) }
+        guard let s = suggestions.first(where: { $0.id == id }) else { return }
+        if ticked.contains(id) {
+            ticked.remove(id)
+            if s.startsTicked { userRemoved.insert(id) }
+        } else {
+            ticked.insert(id)
+            userRemoved.remove(id)
+        }
     }
 
     public func deleteTicked() async {
@@ -141,7 +160,7 @@ public final class CleanUpModel {
         for s in candidates {
             let now = current[s.id]
             if now == nil || now?.isFavorite == true { noLongerSuggestible.insert(s.id) }
-            if let now, !now.isFavorite, !now.isInUserAlbum, current[s.keeperID] != nil {
+            if let now, !now.isFavorite, !(now.isInUserAlbum && !s.asset.isInUserAlbum), current[s.keeperID] != nil {
                 safe.append(s.id)
             } else {
                 skipped.insert(s.id)
@@ -150,7 +169,9 @@ public final class CleanUpModel {
         if !skipped.isEmpty {
             ticked.subtract(skipped)
             suggestions.removeAll { noLongerSuggestible.contains($0.id) }
-            noticeMessage = "\(skipped.count) items changed since the analysis and were skipped. Analyse again to refresh."
+            noticeMessage = skipped.count == 1
+                ? "1 item changed since the analysis and was skipped. Analyse again to refresh."
+                : "\(skipped.count) items changed since the analysis and were skipped. Analyse again to refresh."
         }
         guard !safe.isEmpty else {
             regroup()
@@ -163,8 +184,8 @@ public final class CleanUpModel {
             let removed = Set(safe)
             suggestions.removeAll { removed.contains($0.id) }
             ticked.subtract(removed)
-            // Only items the user chose to keep are labelled; skipped ones were not the user's choice.
-            let kept = suggestions.map(\.id).filter { !ticked.contains($0) && !skipped.contains($0) }
+            // Only items the user deliberately removed from the delete list are labelled as keeps.
+            let kept = suggestions.map(\.id).filter { userRemoved.contains($0) && !ticked.contains($0) && !skipped.contains($0) }
             try? cache.recordKeep(assetIDs: kept, source: "cleanup-untick")
             regroup()
             state = .results
@@ -188,6 +209,8 @@ public final class CleanUpModel {
         unavailableCount = result.unavailableCount
         analyzedCount = result.analyzedCount
         ticked = Set(result.suggestions.filter(\.startsTicked).map(\.id))
+        userRemoved = []
+        tab = .toDelete
         regroup()
         state = .results
     }

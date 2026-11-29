@@ -71,7 +71,7 @@ final class CleanUpModelTests: XCTestCase {
         XCTAssertEqual(m.state, .results)
     }
 
-    func test_deleteTicked_recordsUntickedAsKeep() async throws {
+    func test_deleteTicked_recordsUserRemovedAsKeep() async throws {
         let (m, _, cache) = try makeModel()
         await m.analyse()
         m.toggle("b2")
@@ -80,6 +80,83 @@ final class CleanUpModelTests: XCTestCase {
         let labels = try cache.labels()
         XCTAssertEqual(labels.map(\.assetID), ["b2"])
         XCTAssertEqual(labels.first?.source, "cleanup-untick")
+    }
+
+    func test_toDeleteItems_areTickedOnly_maybeItems_areUnticked() async throws {
+        let (m, _, _) = try makeModel()
+        await m.analyse()
+        XCTAssertEqual(m.tab, .toDelete)
+        XCTAssertEqual(Set(m.toDeleteItems.map(\.id)), m.ticked)
+        XCTAssertEqual(Set(m.maybeItems.map(\.id)), Set(m.suggestions.map(\.id)).subtracting(m.ticked))
+        m.toggle("b1")
+        XCTAssertEqual(m.toDeleteItems.map(\.id), ["b2"])
+        XCTAssertEqual(m.maybeItems.map(\.id), ["b1"])
+        XCTAssertEqual(m.keeper(for: m.maybeItems[0])?.id, "a1")
+    }
+
+    func test_toggle_movesBetweenTabs() async throws {
+        let (m, _, _) = try makeModel()
+        await m.analyse()
+        m.toggle("b2")
+        XCTAssertFalse(m.toDeleteItems.contains { $0.id == "b2" })
+        XCTAssertTrue(m.maybeItems.contains { $0.id == "b2" })
+        m.toggle("b2")
+        XCTAssertTrue(m.toDeleteItems.contains { $0.id == "b2" })
+        XCTAssertFalse(m.maybeItems.contains { $0.id == "b2" })
+    }
+
+    func test_delete_tickedAlbumItem_isDeleted() async throws {
+        let p = FixtureImages.noisePattern(seed: 9)
+        let lib = FakePhotoLibrary(
+            assets: [info("k", offset: 0, size: 1000), info("d", offset: 1, size: 800, album: true)],
+            thumbnails: ["k": p, "d": FixtureImages.jpegRoundTrip(p, quality: 0.8)])
+        let cache = try AnalysisCache(path: ":memory:")
+        let m = CleanUpModel(library: lib, pipeline: AnalysisPipeline(library: lib, cache: cache, printer: FeaturePrinter()), cache: cache)
+        m.range = range
+        await m.analyse()
+        XCTAssertEqual(m.suggestions.map(\.id), ["d"])
+        if !m.ticked.contains("d") { m.toggle("d") }
+        await m.deleteTicked()
+        let requests = await lib.deleteRequests
+        XCTAssertEqual(requests, [["d"]])
+        XCTAssertNil(m.noticeMessage)
+    }
+
+    func test_delete_newlyAlbumed_isSkipped() async throws {
+        let (m, lib, _) = try makeModel()
+        await m.analyse()
+        await lib.replace(info("b1", offset: 1, size: 800, album: true))
+        await m.deleteTicked()
+        let requests = await lib.deleteRequests
+        XCTAssertEqual(requests, [["b2"]])
+        XCTAssertEqual(m.noticeMessage, "1 item changed since the analysis and was skipped. Analyse again to refresh.")
+    }
+
+    func test_deleteTicked_recordsOnlyUserRemovedAsKeep() async throws {
+        // c1 pair is a borderline Maybe (starts unticked) via an album-protected copy.
+        let (m, _, cache) = try makeModel(extraAssets: [])
+        await m.analyse()
+        m.toggle("b2")           // user removes an auto-ticked item
+        m.toggle("b1"); m.toggle("b1")  // toggled off and back on: not a removal
+        await m.deleteTicked()
+        XCTAssertEqual(try cache.labels().map(\.assetID), ["b2"])
+    }
+
+    func test_skipNotice_plural() async throws {
+        let (m, lib, _) = try makeModel()
+        await m.analyse()
+        await lib.replace(info("b1", offset: 1, size: 800, fav: true))
+        await lib.replace(info("b2", offset: 1001, size: 1500, fav: true))
+        await m.deleteTicked()
+        XCTAssertEqual(m.noticeMessage, "2 items changed since the analysis and were skipped. Analyse again to refresh.")
+    }
+
+    func test_newAnalysis_resetsTabToDelete() async throws {
+        let (m, _, _) = try makeModel()
+        await m.analyse()
+        m.tab = .maybe
+        await m.analyse()
+        XCTAssertEqual(m.tab, .toDelete)
     }
 
     func test_deleteCancelled_leavesStateUntouched() async throws {
@@ -105,7 +182,7 @@ final class CleanUpModelTests: XCTestCase {
         XCTAssertTrue(m.groups.isEmpty)
         XCTAssertEqual(m.state, .results)
         XCTAssertNil(m.errorMessage)
-        XCTAssertEqual(m.noticeMessage, "1 items changed since the analysis and were skipped. Analyse again to refresh.")
+        XCTAssertEqual(m.noticeMessage, "1 item changed since the analysis and was skipped. Analyse again to refresh.")
     }
 
     func test_delete_skipsNewlyFavorited() async throws {
@@ -120,7 +197,7 @@ final class CleanUpModelTests: XCTestCase {
         XCTAssertEqual(requests, [["b2"]])
         XCTAssertFalse(m.suggestions.contains { $0.id == "b1" }, "a favorite is never suggested")
         XCTAssertTrue(m.ticked.isEmpty)
-        XCTAssertEqual(m.noticeMessage, "1 items changed since the analysis and were skipped. Analyse again to refresh.")
+        XCTAssertEqual(m.noticeMessage, "1 item changed since the analysis and was skipped. Analyse again to refresh.")
         XCTAssertNil(m.errorMessage)
         XCTAssertTrue(try cache.labels().isEmpty, "skipped items are not recorded as user keeps")
         XCTAssertEqual(m.state, .results)
@@ -136,7 +213,7 @@ final class CleanUpModelTests: XCTestCase {
         let requests = await lib.deleteRequests
         XCTAssertEqual(requests.last, ["b2"])
         XCTAssertFalse(m.ticked.contains("b1"))
-        XCTAssertEqual(m.noticeMessage, "1 items changed since the analysis and were skipped. Analyse again to refresh.")
+        XCTAssertEqual(m.noticeMessage, "1 item changed since the analysis and was skipped. Analyse again to refresh.")
     }
 
     func test_delete_allSkipped_doesNotCallDelete() async throws {
