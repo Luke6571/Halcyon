@@ -13,7 +13,7 @@ final class CleanUpModelTests: XCTestCase {
 
     private func info(_ id: String, offset: TimeInterval, size: Int64, album: Bool = false) -> AssetInfo {
         AssetInfo(id: id, creationDate: t0.addingTimeInterval(offset), modificationDate: t0, mediaType: .image,
-                  pixelWidth: 512, pixelHeight: 512, fileSize: size, isFavorite: false, isScreenshot: false, isInUserAlbum: album)
+                  pixelWidth: 512, pixelHeight: 512, fileSize: size, isFavorite: false, isScreenshot: false, isInUserAlbum: album, hasAdjustments: false)
     }
 
     /// Two near-duplicate pairs: (a1 keeper, b1) at t0 and (a2 keeper, b2) at t0+1000.
@@ -153,7 +153,7 @@ final class CleanUpModelTests: XCTestCase {
         func at(_ d: Date, _ h: Double) -> Date { d.addingTimeInterval(h * 3600) }
         func asset(_ id: String, _ d: Date) -> AssetInfo {
             AssetInfo(id: id, creationDate: d, modificationDate: d, mediaType: .image, pixelWidth: 512, pixelHeight: 512,
-                      fileSize: 1, isFavorite: false, isScreenshot: false, isInUserAlbum: false)
+                      fileSize: 1, isFavorite: false, isScreenshot: false, isInUserAlbum: false, hasAdjustments: false)
         }
         let lib = FakePhotoLibrary(
             assets: [asset("early", at(day1, 0.5)), asset("late", at(day2, 23)), asset("outside", at(day2, 25))],

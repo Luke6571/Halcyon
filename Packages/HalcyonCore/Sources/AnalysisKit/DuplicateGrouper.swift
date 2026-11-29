@@ -39,14 +39,15 @@ public struct DuplicateGroup: Sendable, Hashable, Identifiable {
 }
 
 public enum DuplicateGrouper {
-    private struct SizeKey: Hashable { let width: Int; let height: Int; let fileSize: Int64 }
+    private struct SizeKey: Hashable { let width: Int; let height: Int; let fileSize: Int64; let hasAdjustments: Bool }
 
-    /// Assets sharing (pixelWidth, pixelHeight, fileSize); only these need checksumming.
+    /// Assets sharing (pixelWidth, pixelHeight, fileSize, hasAdjustments); only these need checksumming.
     public static func exactCandidates(_ assets: [AnalyzedAsset]) -> [[AnalyzedAsset]] {
         var buckets: [SizeKey: [AnalyzedAsset]] = [:]
         for asset in assets {
             guard let size = asset.info.fileSize else { continue }
-            buckets[SizeKey(width: asset.info.pixelWidth, height: asset.info.pixelHeight, fileSize: size), default: []].append(asset)
+            buckets[SizeKey(width: asset.info.pixelWidth, height: asset.info.pixelHeight, fileSize: size,
+                            hasAdjustments: asset.info.hasAdjustments), default: []].append(asset)
         }
         return buckets.values.filter { $0.count >= 2 }
     }

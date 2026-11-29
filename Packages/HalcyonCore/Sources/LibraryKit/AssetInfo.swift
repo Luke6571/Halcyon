@@ -13,11 +13,13 @@ public struct AssetInfo: Sendable, Hashable, Identifiable {
     public let isFavorite: Bool
     public let isScreenshot: Bool
     public let isInUserAlbum: Bool
+    /// The asset has been edited; `fileSize` and checksums then describe the edited render.
+    public let hasAdjustments: Bool
 
     public init(
         id: String, creationDate: Date?, modificationDate: Date?, mediaType: MediaType,
         pixelWidth: Int, pixelHeight: Int, fileSize: Int64?,
-        isFavorite: Bool, isScreenshot: Bool, isInUserAlbum: Bool
+        isFavorite: Bool, isScreenshot: Bool, isInUserAlbum: Bool, hasAdjustments: Bool
     ) {
         self.id = id
         self.creationDate = creationDate
@@ -29,5 +31,6 @@ public struct AssetInfo: Sendable, Hashable, Identifiable {
         self.isFavorite = isFavorite
         self.isScreenshot = isScreenshot
         self.isInUserAlbum = isInUserAlbum
+        self.hasAdjustments = hasAdjustments
     }
 }

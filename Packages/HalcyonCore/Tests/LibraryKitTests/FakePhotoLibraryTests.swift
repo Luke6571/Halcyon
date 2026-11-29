@@ -14,7 +14,7 @@ final class FakePhotoLibraryTests: XCTestCase {
     private func asset(_ id: String, _ d: Date) -> AssetInfo {
         AssetInfo(id: id, creationDate: d, modificationDate: d, mediaType: .image,
                   pixelWidth: 100, pixelHeight: 100, fileSize: 10,
-                  isFavorite: false, isScreenshot: false, isInUserAlbum: false)
+                  isFavorite: false, isScreenshot: false, isInUserAlbum: false, hasAdjustments: false)
     }
 
     func test_assetsInRange_filtersHalfOpenAndSorts() async throws {

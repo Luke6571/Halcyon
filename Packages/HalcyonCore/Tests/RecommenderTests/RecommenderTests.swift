@@ -12,7 +12,7 @@ final class RecommenderTests: XCTestCase {
     ) -> AssetInfo {
         AssetInfo(id: id, creationDate: date, modificationDate: nil, mediaType: .image,
                   pixelWidth: w, pixelHeight: h, fileSize: size,
-                  isFavorite: fav, isScreenshot: false, isInUserAlbum: album)
+                  isFavorite: fav, isScreenshot: false, isInUserAlbum: album, hasAdjustments: false)
     }
 
     /// Every member is directly within the auto-tick bound of the keeper.

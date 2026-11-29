@@ -53,8 +53,8 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
 
     private static func info(for asset: PHAsset, type: MediaType) -> AssetInfo {
         let resources = PHAssetResource.assetResources(for: asset)
-        let primary = resources.first { $0.type == .photo || $0.type == .video }
-        let size = (primary?.value(forKey: "fileSize") as? NSNumber)?.int64Value
+        let types = resources.map(\.type)
+        let size = primaryResourceIndex(types, for: type).flatMap { fileSize(of: resources[$0]) }
         let albums = PHAssetCollection.fetchAssetCollectionsContaining(asset, with: .album, options: nil)
         return AssetInfo(
             id: asset.localIdentifier,
@@ -66,7 +66,32 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
             fileSize: size,
             isFavorite: asset.isFavorite,
             isScreenshot: asset.mediaSubtypes.contains(.photoScreenshot),
-            isInUserAlbum: albums.count > 0)
+            isInUserAlbum: albums.count > 0,
+            hasAdjustments: hasAdjustments(types))
+    }
+
+    /// The resource that holds what the user sees: the edited render when present, else the original.
+    /// No fallback to unrelated resource types (paired video, adjustment data, ...).
+    static func primaryResourceIndex(_ types: [PHAssetResourceType], for mediaType: MediaType) -> Int? {
+        let preference: [PHAssetResourceType] = switch mediaType {
+        case .image: [.fullSizePhoto, .photo]
+        case .video: [.fullSizeVideo, .video]
+        case .other: []
+        }
+        for wanted in preference {
+            if let i = types.firstIndex(of: wanted) { return i }
+        }
+        return nil
+    }
+
+    static func hasAdjustments(_ types: [PHAssetResourceType]) -> Bool {
+        types.contains { $0 == .fullSizePhoto || $0 == .fullSizeVideo || $0 == .adjustmentData }
+    }
+
+    /// `fileSize` is not public API; read it only when the resource actually exposes it.
+    private static func fileSize(of resource: PHAssetResource) -> Int64? {
+        guard resource.responds(to: NSSelectorFromString("fileSize")) else { return nil }
+        return (resource.value(forKey: "fileSize") as? NSNumber)?.int64Value
     }
 
     private func fetchAsset(_ id: String) -> PHAsset? {
@@ -100,8 +125,9 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
     public func originalData(for id: String) async throws -> Data {
         guard let asset = fetchAsset(id) else { throw LibraryError.unavailable(id: id) }
         let resources = PHAssetResource.assetResources(for: asset)
-        guard let resource = resources.first(where: { $0.type == .photo || $0.type == .video })
-                ?? resources.first else { throw LibraryError.unavailable(id: id) }
+        guard let index = Self.primaryResourceIndex(resources.map(\.type), for: Self.mediaType(of: asset))
+        else { throw LibraryError.unavailable(id: id) }
+        let resource = resources[index]
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
         return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in

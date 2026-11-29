@@ -22,7 +22,7 @@ final class AnalysisPipelineTests: XCTestCase {
 
     private func info(_ id: String, offset: TimeInterval = 0, w: Int = 512, h: Int = 512, size: Int64? = nil) -> AssetInfo {
         AssetInfo(id: id, creationDate: t0.addingTimeInterval(offset), modificationDate: t0, mediaType: .image,
-                  pixelWidth: w, pixelHeight: h, fileSize: size, isFavorite: false, isScreenshot: false, isInUserAlbum: false)
+                  pixelWidth: w, pixelHeight: h, fileSize: size, isFavorite: false, isScreenshot: false, isInUserAlbum: false, hasAdjustments: false)
     }
 
     private func pipeline(_ lib: FakePhotoLibrary, cache: AnalysisCache? = nil, maxConcurrency: Int = 4) throws -> AnalysisPipeline {
