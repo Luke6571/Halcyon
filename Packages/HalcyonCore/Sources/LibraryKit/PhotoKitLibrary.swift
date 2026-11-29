@@ -37,13 +37,40 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
             range.start as NSDate, range.end as NSDate)
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
         let fetched = PHAsset.fetchAssets(with: options)
+        return try Self.infos(from: fetched, mediaTypes: mediaTypes, albumMembers: try Self.userAlbumMemberIDs())
+    }
+
+    /// Maps a fetch result to `AssetInfo`, checking for cancellation between assets.
+    private static func infos(
+        from fetched: PHFetchResult<PHAsset>, mediaTypes: Set<MediaType>, albumMembers: Set<String>
+    ) throws -> [AssetInfo] {
         var result: [AssetInfo] = []
-        fetched.enumerateObjects { asset, _, _ in
-            let type = Self.mediaType(of: asset)
+        var cancelled = false
+        fetched.enumerateObjects { asset, _, stop in
+            if Task.isCancelled { cancelled = true; stop.pointee = true; return }
+            let type = mediaType(of: asset)
             guard mediaTypes.contains(type) else { return }
-            result.append(Self.info(for: asset, type: type))
+            result.append(info(for: asset, type: type, inUserAlbum: albumMembers.contains(asset.localIdentifier)))
         }
+        if cancelled { throw CancellationError() }
         return result
+    }
+
+    /// Local identifiers of every asset in a user-created album, built once per fetch
+    /// instead of one collection query per asset.
+    private static func userAlbumMemberIDs() throws -> Set<String> {
+        var ids = Set<String>()
+        var cancelled = false
+        let albums = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil)
+        albums.enumerateObjects { album, _, stop in
+            PHAsset.fetchAssets(in: album, options: nil).enumerateObjects { asset, _, innerStop in
+                if Task.isCancelled { cancelled = true; innerStop.pointee = true; return }
+                ids.insert(asset.localIdentifier)
+            }
+            if cancelled { stop.pointee = true }
+        }
+        if cancelled { throw CancellationError() }
+        return ids
     }
 
     private static func mediaType(of asset: PHAsset) -> MediaType {
@@ -54,11 +81,10 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
         }
     }
 
-    private static func info(for asset: PHAsset, type: MediaType) -> AssetInfo {
+    private static func info(for asset: PHAsset, type: MediaType, inUserAlbum: Bool) -> AssetInfo {
         let resources = PHAssetResource.assetResources(for: asset)
         let types = resources.map(\.type)
         let size = primaryResourceIndex(types, for: type).flatMap { fileSize(of: resources[$0]) }
-        let albums = PHAssetCollection.fetchAssetCollectionsContaining(asset, with: .album, options: nil)
         return AssetInfo(
             id: asset.localIdentifier,
             creationDate: asset.creationDate,
@@ -69,7 +95,7 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
             fileSize: size,
             isFavorite: asset.isFavorite,
             isScreenshot: asset.mediaSubtypes.contains(.photoScreenshot),
-            isInUserAlbum: albums.count > 0,
+            isInUserAlbum: inUserAlbum,
             hasAdjustments: hasAdjustments(types))
     }
 
