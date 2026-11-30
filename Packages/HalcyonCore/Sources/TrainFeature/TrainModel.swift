@@ -23,8 +23,9 @@ public final class TrainModel {
     public private(set) var noticeMessage: String?
 
     /// "n answers · …" line for the header; n counts single and pair Train answers.
-    public var statusText: String {
-        let s = preferences.status
+    public var statusText: String { Self.statusText(for: preferences.status) }
+
+    static func statusText(for s: PreferenceStatus) -> String {
         let n = s.trainKeep + s.trainRemove + s.trainPairs
         let need = PreferenceThresholds.qualifiedPerClass
         if !s.suggestionsActive {
@@ -132,8 +133,14 @@ public final class TrainModel {
                 if asset.isFavorite || live?.isFavorite == true {
                     noticeMessage = "Favourite — Halcyon won't remove it"
                 } else if live != nil {
-                    try await offMain { try cache.mark(asset.id) }
-                    marked = true
+                    do {
+                        try await offMain { try cache.mark(asset.id) }
+                        marked = true
+                    } catch {
+                        // Don't leave a label that undo can't reach.
+                        try? await offMain { try cache.deleteLabel(id: labelID) }
+                        throw error
+                    }
                 }
             }
             push(Action(kind: .single(labelID: labelID, marked: marked), card: .single(asset), candidates: [c]))
@@ -261,13 +268,16 @@ public final class TrainModel {
         let seeds = pool.shuffled(using: &rng).prefix(Self.pairSeeds)
         guard !seeds.isEmpty else { return nil }
         let excluded = ((try? await cache.pairKeysAsync()) ?? []).union(skippedPairKeys)
+        let labelled = (try? await cache.labelledAssetIDsAsync(source: PreferenceSources.train)) ?? []
+        let barred = labelled.union(markedSet).union(skippedIDs)
         for seed in seeds {
             guard let date = seed.asset.creationDate else { continue }
             let range = DateRange(start: date.addingTimeInterval(-Self.pairWindow),
                                   end: date.addingTimeInterval(Self.pairWindow + 1))
             guard let near = try? await library.assets(in: range, mediaTypes: [.image]) else { continue }
             var neighbours: [Candidate] = []
-            for a in near where a.id != seed.asset.id && embeddedIDs.contains(a.id) {
+            for a in near where a.id != seed.asset.id && embeddedIDs.contains(a.id)
+                && a.mediaType == .image && !a.isFavorite && !barred.contains(a.id) {
                 if let c = await candidate(a, embedderID: embedderID) { neighbours.append(c) }
             }
             guard let pickedID = CardPicker.pickPair(

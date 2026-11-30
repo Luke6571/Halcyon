@@ -167,6 +167,17 @@ final class TrainModelTests: XCTestCase {
         XCTAssertNotNil(currentSingle(f.model))
     }
 
+    func test_pair_neverIncludesFavouriteNeighbour() async throws {
+        // Every photo has a favourite one minute away; nothing else is close.
+        var assets = (0..<12).map { asset("a\($0)", minute: $0 * 30) }
+        assets += (0..<12).map { asset("fav\($0)", minute: $0 * 30 + 1, favourite: true) }
+        let f = try await Fixture(assets: assets)
+        await f.model.start()
+        for _ in 1...7 { await f.model.skip() }
+        // Only favourites are close by, so no pair card may be offered.
+        XCTAssertNotNil(currentSingle(f.model))
+    }
+
     func test_choose_recordsTrainPair() async throws {
         let f = try await Fixture(assets: (0..<12).map { asset("a\($0)", minute: $0) })
         await f.model.start()
@@ -197,13 +208,14 @@ final class TrainModelTests: XCTestCase {
         XCTAssertEqual(m.statusText, "70 answers · learning · auto-tick off — needs 50 remove answers (20 so far)")
         try recordN(f.cache, keep: 0, remove: 30, from: 20)
         await f.preferences.retrainNow()
-        let s = f.preferences.status
-        XCTAssertEqual(s.trainKeep, 50)
-        if s.qualified {
-            XCTAssertEqual(m.statusText, "100 answers · auto-tick on")
-        } else {
-            XCTAssertEqual(m.statusText, "100 answers · learning · auto-tick off — not accurate enough yet")
+        XCTAssertEqual(f.preferences.status.trainKeep, 50)
+        func status(qualified: Bool) -> PreferenceStatus {
+            PreferenceStatus(trainKeep: 50, trainRemove: 50, deliberatePairs: 0, suggestionsActive: true,
+                             qualified: qualified, pairActive: false, heldOutPrecision: nil)
         }
+        XCTAssertEqual(TrainModel.statusText(for: status(qualified: true)), "100 answers · auto-tick on")
+        XCTAssertEqual(TrainModel.statusText(for: status(qualified: false)),
+                       "100 answers · learning · auto-tick off — not accurate enough yet")
     }
 
     func test_statusText_countsPairs() async throws {
