@@ -11,7 +11,13 @@ public final class VisionWorker: Sendable {
     private let printer = FeaturePrinter()
     private let analyzer = QualityAnalyzer()
 
-    public init(maxConcurrent: Int = 4) {
+    private let embedder: (any ImageEmbedder)?
+
+    /// Identifier of the embedder in use, or nil when there is none.
+    public var embedderID: String? { embedder?.identifier }
+
+    public init(maxConcurrent: Int = 4, embedder: (any ImageEmbedder)? = nil) {
+        self.embedder = embedder
         let queue = OperationQueue()
         queue.name = "com.halcyon.vision-worker"
         queue.maxConcurrentOperationCount = max(1, maxConcurrent)
@@ -36,6 +42,13 @@ public final class VisionWorker: Sendable {
     public func quality(_ image: CGImage) async throws -> QualitySignals {
         let analyzer = self.analyzer
         return try await run { analyzer.signals(for: image) }
+    }
+
+    /// Embeds `image` with the configured embedder; nil when there is none.
+    /// Same cancellation behaviour as `quality`.
+    public func embed(_ image: CGImage) async throws -> [Float]? {
+        guard let embedder else { return nil }
+        return try await run { try embedder.embed(image) }
     }
 
     private func run<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {

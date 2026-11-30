@@ -6,3 +6,4 @@ DerivedData/
 Halcyon.xcodeproj
 Packages/HalcyonCore/.swiftpm/
 Config/Local.xcconfig
+Models/
