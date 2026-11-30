@@ -6,6 +6,9 @@ import Photos
 import os
 
 public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
+    /// Upper bound on a single iCloud preview download before the photo counts as unavailable.
+    public static let networkPreviewTimeout: Double = 20
+
     private let imageManager = PHCachingImageManager()
     private static let log = Logger(subsystem: "com.halcyon.app", category: "library")
 
@@ -143,14 +146,16 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
         if let image = try await requestImage(asset, target, mode: .opportunistic, network: false, acceptDegraded: true,
                                               resize: .fast) { return image }
         guard allowNetwork else { return nil }
-        return try await requestImage(asset, target, mode: .highQualityFormat, network: true)
+        return try await requestImage(asset, target, mode: .highQualityFormat, network: true,
+                                      timeout: Self.networkPreviewTimeout)
     }
 
     /// One cancellable PhotoKit image request; its continuation resumes exactly once,
     /// even if PhotoKit never calls back after cancellation.
     private func requestImage(
         _ asset: PHAsset, _ target: CGSize, mode: PHImageRequestOptionsDeliveryMode, network: Bool,
-        acceptDegraded: Bool = false, resize: PHImageRequestOptionsResizeMode = .exact
+        acceptDegraded: Bool = false, resize: PHImageRequestOptionsResizeMode = .exact,
+        timeout: Double? = nil
     ) async throws -> CGImage? {
         try Task.checkCancellation()
         let options = PHImageRequestOptions()
@@ -160,7 +165,8 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
         options.isSynchronous = false
         let manager = imageManager
         let request = ImageRequest { manager.cancelImageRequest($0) }
-        let image: CGImage? = await withTaskCancellationHandler {
+        let operation: () async -> CGImage? = {
+          await withTaskCancellationHandler {
             await withCheckedContinuation { (cont: CheckedContinuation<CGImage?, Never>) in
                 guard request.attach({ cont.resume(returning: $0) }) else { return }
                 let id = manager.requestImage(for: asset, targetSize: target, contentMode: .aspectFit, options: options) { image, info in
@@ -178,11 +184,31 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
                 }
                 request.started(id)
             }
-        } onCancel: {
+          } onCancel: {
             request.cancel()
+          }
+        }
+        let image: CGImage?
+        if let timeout {
+            image = await Self.race(timeout: timeout, operation: operation, onTimeout: { request.cancel() })
+        } else {
+            image = await operation()
         }
         try Task.checkCancellation()
         return image
+    }
+
+    /// Runs `operation`; if it has not finished after `timeout` seconds, calls `onTimeout`, which must make
+    /// the operation finish (e.g. `ImageRequest.cancel()` resumes nil). The timer suspends, never blocks.
+    static func race<T: Sendable>(
+        timeout: Double, operation: () async -> T?, onTimeout: @escaping @Sendable () -> Void
+    ) async -> T? {
+        let timer = Task {
+            try await Task.sleep(for: .seconds(timeout))
+            onTimeout()
+        }
+        defer { timer.cancel() }
+        return await operation()
     }
 
     public func originalSHA256(for id: String) async throws -> Data {
@@ -194,19 +220,14 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
         let resource = resources[index]
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
-        let request = HashingRequest()
+        let request = HashingRequest { PHAssetResourceManager.default().cancelDataRequest($0) }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
+                guard request.attach({ cont.resume(with: $0) }) else { return }
                 let requestID = PHAssetResourceManager.default().requestData(for: resource, options: options) { chunk in
                     request.update(chunk)
                 } completionHandler: { error in
-                    if request.isCancelled {
-                        cont.resume(throwing: CancellationError())
-                    } else if let error {
-                        cont.resume(throwing: error)
-                    } else {
-                        cont.resume(returning: request.finalize())
-                    }
+                    request.complete(error: error)
                 }
                 request.started(requestID)
             }
@@ -242,34 +263,60 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
     }
 }
 
-/// Hashes chunks delivered by PHAssetResourceManager without buffering the whole resource,
-/// and tracks the request so it can be cancelled from any thread.
-private final class HashingRequest: @unchecked Sendable {
+/// Hashes chunks delivered by PHAssetResourceManager without buffering the whole resource.
+/// Claim-once: `cancel()` or completion resumes the continuation exactly once; later chunks and
+/// completions are ignored, so a task never hangs if PhotoKit stays silent after cancellation.
+final class HashingRequest: @unchecked Sendable {
     private let lock = NSLock()
+    private let cancelRequest: @Sendable (Int32) -> Void
     private var hasher = SHA256()
-    private var requestID: PHAssetResourceDataRequestID?
+    private var requestID: Int32?
+    private var resume: (@Sendable (Result<Data, Error>) -> Void)?
     private var cancelled = false
+    private var resumed = false
 
-    var isCancelled: Bool { lock.withLock { cancelled } }
+    init(cancelRequest: @escaping @Sendable (Int32) -> Void) { self.cancelRequest = cancelRequest }
 
-    func update(_ chunk: Data) { lock.withLock { hasher.update(data: chunk) } }
-
-    func finalize() -> Data { lock.withLock { Data(hasher.finalize()) } }
-
-    func started(_ id: PHAssetResourceDataRequestID) {
-        let cancelNow = lock.withLock { () -> Bool in
-            requestID = id
-            return cancelled
+    /// Installs the resume closure. False (and it resumes with CancellationError) if already cancelled.
+    func attach(_ resume: @escaping @Sendable (Result<Data, Error>) -> Void) -> Bool {
+        let alreadyCancelled = lock.withLock { () -> Bool in
+            if cancelled { resumed = true; return true }
+            self.resume = resume
+            return false
         }
-        if cancelNow { PHAssetResourceManager.default().cancelDataRequest(id) }
+        if alreadyCancelled { resume(.failure(CancellationError())) }
+        return !alreadyCancelled
+    }
+
+    func update(_ chunk: Data) {
+        lock.withLock { if !resumed { hasher.update(data: chunk) } }
+    }
+
+    /// Completion callback: resumes with the digest or the error, unless already claimed.
+    func complete(error: Error?) {
+        let (fn, result) = lock.withLock { () -> ((@Sendable (Result<Data, Error>) -> Void)?, Result<Data, Error>) in
+            if resumed { return (nil, .failure(CancellationError())) }
+            resumed = true
+            let result: Result<Data, Error> = error.map { .failure($0) } ?? .success(Data(hasher.finalize()))
+            return (resume, result)
+        }
+        fn?(result)
+    }
+
+    func started(_ id: Int32) {
+        let stopNow = lock.withLock { () -> Bool in requestID = id; return cancelled || resumed }
+        if stopNow { cancelRequest(id) }
     }
 
     func cancel() {
-        let id = lock.withLock { () -> PHAssetResourceDataRequestID? in
+        let (fn, id) = lock.withLock { () -> ((@Sendable (Result<Data, Error>) -> Void)?, Int32?) in
             cancelled = true
-            return requestID
+            if resumed { return (nil, requestID) }
+            resumed = true
+            return (resume, requestID)
         }
-        if let id { PHAssetResourceManager.default().cancelDataRequest(id) }
+        fn?(.failure(CancellationError()))
+        if let id { cancelRequest(id) }
     }
 }
 
