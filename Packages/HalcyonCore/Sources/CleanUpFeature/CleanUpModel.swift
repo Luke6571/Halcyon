@@ -37,6 +37,8 @@ public final class CleanUpModel {
     private var keptMap: [String: Date?] = [:]
     /// Ids that started ticked and were then toggled off by the user (the only keep labels we record).
     private var userRemoved: Set<String> = []
+    /// Ids the user queued together with "Delete both": the only case where a photo and its kept copy may go in one batch.
+    private var pairedForDeletion: Set<String> = []
     private var task: Task<Void, Never>?
     /// The most recently cancelled run, which may still be finishing; a new run waits for it.
     private var draining: Task<Void, Never>?
@@ -172,6 +174,13 @@ public final class CleanUpModel {
     @discardableResult
     public func deleteBoth(_ id: String) -> Bool {
         guard let (s, keeper) = pairForKeeperChange(id) else { return false }
+        // Other copies compared against this keeper would lose their kept copy: never delete them implicitly.
+        for other in suggestions where other.id != s.id && other.id != keeper.id && other.keeperID == keeper.id
+            && !pairedForDeletion.contains(other.id) {
+            ticked.remove(other.id)
+            userRemoved.remove(other.id)
+        }
+        pairedForDeletion.formUnion([s.id, keeper.id])
         if let existing = suggestions.first(where: { $0.id == keeper.id }) {
             guard move(existing.id, to: .toDelete) else { return false }
         } else {
@@ -335,10 +344,17 @@ public final class CleanUpModel {
         var safe: [String] = []
         var skipped = Set<String>()
         var noLongerSuggestible = Set<String>()
+        let candidateIDs = Set(candidates.map(\.id))
+        var pairConflicts = 0
         for s in candidates {
             let now = current[s.id]
             if now == nil || now?.isFavorite == true { noLongerSuggestible.insert(s.id) }
-            if let now, !now.isFavorite, !(now.isInUserAlbum && !s.asset.isInUserAlbum), current[s.keeperID] != nil {
+            // Never delete a photo together with its kept copy unless the user paired them with "Delete both".
+            let keeperAlsoGoing = candidateIDs.contains(s.keeperID)
+                && !(pairedForDeletion.contains(s.id) && pairedForDeletion.contains(s.keeperID))
+            if keeperAlsoGoing { pairConflicts += 1 }
+            if let now, !now.isFavorite, !(now.isInUserAlbum && !s.asset.isInUserAlbum), current[s.keeperID] != nil,
+               !keeperAlsoGoing {
                 safe.append(s.id)
             } else {
                 skipped.insert(s.id)
@@ -347,9 +363,13 @@ public final class CleanUpModel {
         if !skipped.isEmpty {
             ticked.subtract(skipped)
             suggestions.removeAll { noLongerSuggestible.contains($0.id) }
-            noticeMessage = skipped.count == 1
-                ? "1 item changed since the analysis and was skipped. Analyse again to refresh."
-                : "\(skipped.count) items changed since the analysis and were skipped. Analyse again to refresh."
+            if pairConflicts > 0 {
+                noticeMessage = "Skipped \(pairConflicts == 1 ? "1 photo" : "\(pairConflicts) photos") whose kept copy was also being deleted. Use Delete both (B) in the viewer to delete both copies."
+            } else {
+                noticeMessage = skipped.count == 1
+                    ? "1 item changed since the analysis and was skipped. Analyse again to refresh."
+                    : "\(skipped.count) items changed since the analysis and were skipped. Analyse again to refresh."
+            }
         }
         guard !safe.isEmpty else {
             regroup()
@@ -391,6 +411,7 @@ public final class CleanUpModel {
         refreshKeptTotal()
         ticked = Set(result.suggestions.filter { $0.startsTicked && !isKept($0) }.map(\.id))
         userRemoved = []
+        pairedForDeletion = []
         tab = .toDelete
         regroup()
         state = .results

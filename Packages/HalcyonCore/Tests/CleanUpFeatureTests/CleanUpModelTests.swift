@@ -617,4 +617,28 @@ final class CleanUpModelTests: XCTestCase {
         XCTAssertFalse(m.deleteBoth("b1"))
         XCTAssertFalse(m.swapKeeper("b1"))
     }
+
+    func test_deleteBoth_inTriple_otherMemberGoesToMaybe_notDeleted() async throws {
+        let (m, lib, _) = try makeTripleModel()
+        await m.analyse()
+        XCTAssertEqual(suggestion(m, "c1")?.keeperID, "a1", "fixture: c1 must share a1's group")
+        m.deleteBoth("b1")
+        XCTAssertTrue(m.maybeItems.map(\.id).contains("c1"))
+        if m.ticked.contains("b2") { m.toggle("b2") }
+        await m.deleteTicked()
+        let last = await lib.deleteRequests.last
+        XCTAssertEqual(Set(last ?? []), ["a1", "b1"])
+    }
+
+    func test_deleteTicked_skipsPhotoWhoseKeeperIsInSameBatch_unlessPaired() async throws {
+        let (m, lib, _) = try makeModel()
+        await m.analyse()
+        m.swapKeeper("b1")            // a1 queued, compared against b1
+        m.move("b1", to: .toDelete)   // now b1's kept copy is queued too, without Delete both
+        if m.ticked.contains("b2") { m.toggle("b2") }
+        await m.deleteTicked()
+        let deleted = Set(await lib.deleteRequests.last ?? [])
+        XCTAssertFalse(deleted.isSuperset(of: ["a1", "b1"]), "never delete both copies without Delete both")
+        XCTAssertNotNil(m.noticeMessage)
+    }
 }
