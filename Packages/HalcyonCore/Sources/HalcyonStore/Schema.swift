@@ -28,6 +28,23 @@ enum Schema {
                 t.column("createdAt", .double)
             }
         }
+        m.registerMigration("v3") { db in
+            try db.create(table: "quality") { t in
+                t.primaryKey("assetID", .text)
+                t.column("modificationDate", .double)
+                t.column("revision", .integer).notNull()
+                t.column("sharpness", .double).notNull()
+                t.column("meanLuma", .double).notNull()
+                t.column("darkFraction", .double).notNull()
+                t.column("brightFraction", .double).notNull()
+                t.column("aesthetics", .double)
+                t.column("isUtility", .boolean)
+                t.column("faceCount", .integer).notNull()
+                t.column("faceQuality", .double)
+                t.column("eyesClosedCount", .integer).notNull()
+                t.column("createdAt", .double)
+            }
+        }
         return m
     }
 }

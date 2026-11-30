@@ -158,4 +158,71 @@ final class AnalysisCacheTests: XCTestCase {
         }
         XCTAssertEqual(try cache.keptCount(), 0)
     }
+
+    // MARK: Quality
+
+    private func quality(aesthetics: Double? = nil) -> QualitySignals {
+        QualitySignals(sharpness: 0.12, meanLuma: 0.5, darkFraction: 0.01, brightFraction: 0.02,
+                       aesthetics: aesthetics, isUtility: true, faceCount: 2, faceQuality: 0.7, eyesClosedCount: 1)
+    }
+
+    func test_quality_roundTrip() throws {
+        let cache = try AnalysisCache(path: ":memory:")
+        let mod = Date(timeIntervalSince1970: 1000)
+        let withAes = quality(aesthetics: 0.3)
+        try cache.upsertQuality(assetID: "a", modificationDate: mod, withAes)
+        XCTAssertEqual(try cache.fetchQuality(assetID: "a", modificationDate: mod), withAes)
+        let noAes = QualitySignals(sharpness: 1, meanLuma: 0.2, darkFraction: 0, brightFraction: 0)
+        try cache.upsertQuality(assetID: "b", modificationDate: nil, noAes)
+        XCTAssertEqual(try cache.fetchQuality(assetID: "b", modificationDate: nil), noAes)
+        XCTAssertNil(try cache.fetchQuality(assetID: "missing", modificationDate: mod))
+    }
+
+    func test_quality_async_roundTrip() async throws {
+        let cache = try AnalysisCache(path: ":memory:")
+        let mod = Date(timeIntervalSince1970: 1000)
+        try await cache.upsertQualityAsync(assetID: "a", modificationDate: mod, quality())
+        let got = try await cache.fetchQualityAsync(assetID: "a", modificationDate: mod)
+        XCTAssertEqual(got, quality())
+    }
+
+    func test_quality_staleModificationDate_nil() throws {
+        let cache = try AnalysisCache(path: ":memory:")
+        try cache.upsertQuality(assetID: "a", modificationDate: Date(timeIntervalSince1970: 1000), quality())
+        XCTAssertNil(try cache.fetchQuality(assetID: "a", modificationDate: Date(timeIntervalSince1970: 2000)))
+        XCTAssertNil(try cache.fetchQuality(assetID: "a", modificationDate: nil))
+    }
+
+    func test_quality_oldRevision_nil() throws {
+        let cache = try AnalysisCache(path: ":memory:")
+        try cache.dbQueue.write { db in
+            try db.execute(sql: """
+                INSERT INTO quality (assetID, modificationDate, revision, sharpness, meanLuma, darkFraction,
+                brightFraction, faceCount, eyesClosedCount, createdAt) VALUES ('a', 1000, 0, 1, 1, 0, 0, 0, 0, 0)
+                """)
+        }
+        XCTAssertNil(try cache.fetchQuality(assetID: "a", modificationDate: Date(timeIntervalSince1970: 1000)))
+    }
+
+    func test_migration_fromV2_keepsAnalysisRows() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("db.sqlite").path
+        let a = sample(sha: Data([9]))
+        do {
+            let q = try DatabaseQueue(path: path)
+            try Schema.migrator().migrate(q, upTo: "v2")
+            try q.write { db in
+                try db.execute(sql: """
+                    INSERT INTO analysis (assetID, modificationDate, dHash, featurePrint, featurePrintElementCount,
+                    featurePrintRevision, sha256) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """, arguments: [a.assetID, a.modificationDate?.timeIntervalSince1970, Int64(bitPattern: a.dHash),
+                                     a.featurePrint.data, a.featurePrint.elementCount, FeaturePrinter.revision, a.sha256])
+            }
+        }
+        let cache = try AnalysisCache(path: path)
+        XCTAssertEqual(try cache.fetch(assetID: "a", modificationDate: a.modificationDate), a)
+        XCTAssertNil(try cache.fetchQuality(assetID: "a", modificationDate: a.modificationDate))
+    }
 }

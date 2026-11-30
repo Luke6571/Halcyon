@@ -85,6 +85,55 @@ public final class AnalysisCache: Sendable {
                              a.featurePrint.elementCount, FeaturePrinter.revision, sha])
     }
 
+    // MARK: Quality
+
+    /// Returns nil on a miss, a changed modification date, or a different `QualitySignals.revision`.
+    public func fetchQuality(assetID: String, modificationDate: Date?) throws -> QualitySignals? {
+        try dbQueue.read { db in try Self.fetchQuality(db, assetID: assetID, modificationDate: modificationDate) }
+    }
+
+    /// Async variant of `fetchQuality`.
+    public func fetchQualityAsync(assetID: String, modificationDate: Date?) async throws -> QualitySignals? {
+        try await dbQueue.read { db in try Self.fetchQuality(db, assetID: assetID, modificationDate: modificationDate) }
+    }
+
+    private static func fetchQuality(_ db: Database, assetID: String, modificationDate: Date?) throws -> QualitySignals? {
+        guard let row = try Row.fetchOne(db, sql: "SELECT * FROM quality WHERE assetID = ?", arguments: [assetID])
+        else { return nil }
+        let stored: Double? = row["modificationDate"]
+        guard stored == modificationDate?.timeIntervalSince1970 else { return nil }
+        let revision: Int = row["revision"]
+        guard revision == QualitySignals.revision else { return nil }
+        return QualitySignals(
+            sharpness: row["sharpness"], meanLuma: row["meanLuma"],
+            darkFraction: row["darkFraction"], brightFraction: row["brightFraction"],
+            aesthetics: row["aesthetics"], isUtility: row["isUtility"],
+            faceCount: row["faceCount"], faceQuality: row["faceQuality"],
+            eyesClosedCount: row["eyesClosedCount"])
+    }
+
+    public func upsertQuality(assetID: String, modificationDate: Date?, _ q: QualitySignals) throws {
+        try dbQueue.write { db in try Self.upsertQuality(db, assetID: assetID, modificationDate: modificationDate, q) }
+    }
+
+    /// Async variant of `upsertQuality`.
+    public func upsertQualityAsync(assetID: String, modificationDate: Date?, _ q: QualitySignals) async throws {
+        try await dbQueue.write { db in try Self.upsertQuality(db, assetID: assetID, modificationDate: modificationDate, q) }
+    }
+
+    private static func upsertQuality(_ db: Database, assetID: String, modificationDate: Date?,
+                                      _ q: QualitySignals) throws {
+        try db.execute(sql: """
+            INSERT OR REPLACE INTO quality
+            (assetID, modificationDate, revision, sharpness, meanLuma, darkFraction, brightFraction,
+             aesthetics, isUtility, faceCount, faceQuality, eyesClosedCount, createdAt)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, arguments: [assetID, modificationDate?.timeIntervalSince1970, QualitySignals.revision,
+                             q.sharpness, q.meanLuma, q.darkFraction, q.brightFraction,
+                             q.aesthetics, q.isUtility, q.faceCount, q.faceQuality, q.eyesClosedCount,
+                             Date().timeIntervalSince1970])
+    }
+
     public func setChecksum(assetID: String, sha256: Data) throws {
         try dbQueue.write { db in
             try db.execute(sql: "UPDATE analysis SET sha256 = ? WHERE assetID = ?", arguments: [sha256, assetID])
