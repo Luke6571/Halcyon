@@ -27,10 +27,22 @@ struct PhotoViewer: View {
                 HStack(alignment: .top, spacing: 20) {
                     pane(title: "This photo", id: s.id, asset: s.asset, reason: s.reason)
                     if let keeper = model.keeper(for: s) {
-                        pane(title: "Keeping", id: keeper.id, asset: keeper, reason: nil)
+                        pane(title: model.isQueuedForDeletion(keeper.id) ? "Also deleting" : "Keeping",
+                             id: keeper.id, asset: keeper, reason: nil)
                     }
                 }
                 .padding(20)
+            }
+            if let notice = model.noticeMessage {
+                HStack {
+                    Image(systemName: "info.circle")
+                    Text(notice)
+                    Spacer()
+                    Button("OK") { model.clearNotice() }
+                }
+                .font(.callout)
+                .padding(.horizontal, 20).padding(.vertical, 8)
+                .background(.yellow.opacity(0.15))
             }
             Divider()
             HStack {
@@ -40,7 +52,12 @@ struct PhotoViewer: View {
                     .disabled((index ?? 0) >= items.count - 1)
                 if let index { Text("\(index + 1) of \(items.count)").foregroundStyle(.secondary).monospacedDigit() }
                 Spacer()
-                Text("D delete · M maybe · K keep · Esc close").font(.caption).foregroundStyle(.secondary)
+                Button("Delete both (B)") { _ = actOnCurrent(model.deleteBoth) }
+                    .disabled(current.flatMap { model.keeper(for: $0) } == nil)
+                Button("Swap (S)") { _ = actOnCurrent(model.swapKeeper) }
+                    .disabled(current.flatMap { model.keeper(for: $0) } == nil)
+                Text("D delete · M maybe · K keep · B delete both · S swap · Esc close")
+                    .font(.caption).foregroundStyle(.secondary)
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             .padding(.horizontal, 20).padding(.vertical, 10)
@@ -57,6 +74,8 @@ struct PhotoViewer: View {
         .onKeyPress(characters: ["d", "D"]) { _ in moveCurrent(to: .toDelete) }
         .onKeyPress(characters: ["m", "M"]) { _ in moveCurrent(to: .maybe) }
         .onKeyPress(characters: ["k", "K"]) { _ in moveCurrent(to: .kept) }
+        .onKeyPress(characters: ["b", "B"]) { _ in actOnCurrent(model.deleteBoth) }
+        .onKeyPress(characters: ["s", "S"]) { _ in actOnCurrent(model.swapKeeper) }
     }
 
     private func step(_ delta: Int) {
@@ -72,6 +91,20 @@ struct PhotoViewer: View {
         withAnimation(.snappy) { moved = model.move(id, to: tab) }
         guard moved else { return .handled }
         if let next { currentID = next } else { dismiss() }
+        return .handled
+    }
+
+    /// Runs a delete-both / swap action on the shown photo; advances (or closes) only if it succeeded.
+    private func actOnCurrent(_ action: (String) -> Bool) -> KeyPress.Result {
+        guard let index else { return .handled }
+        let id = items[index].id
+        let next = items.indices.contains(index + 1) ? items[index + 1].id : nil
+        var done = false
+        withAnimation(.snappy) { done = action(id) }
+        guard done else { return .handled }
+        if let next, items.contains(where: { $0.id == next }) { currentID = next }
+        else if let first = items.first(where: { $0.id != id }) { currentID = first.id }
+        else { dismiss() }
         return .handled
     }
 
