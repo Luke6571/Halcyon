@@ -37,7 +37,7 @@ final class AnalysisPipelineTests: XCTestCase {
         let lib = FakePhotoLibrary(
             assets: [info("a", offset: 0, size: 1000), info("b", offset: 1, size: 800), info("c", offset: 2, size: 500)],
             thumbnails: ["a": photo, "b": jpeg, "c": other])
-        let result = try await pipeline(lib).run(range: range) { _ in }
+        let result = try await pipeline(lib).run(range: range, allowNetworkPreviews: true) { _ in }
         XCTAssertEqual(result.analyzedCount, 3)
         XCTAssertEqual(result.unavailableCount, 0)
         XCTAssertEqual(result.suggestions.count, 1)
@@ -46,13 +46,33 @@ final class AnalysisPipelineTests: XCTestCase {
         XCTAssertTrue(result.suggestions.first?.reason.hasPrefix("Near-duplicate") ?? false)
     }
 
+    func test_networkOff_neverRequestsNetworkPreview() async throws {
+        let lib = FakePhotoLibrary(assets: [info("a", size: 1)],
+                                   networkOnlyThumbnails: ["a": FixtureImages.noisePattern(seed: 1)])
+        let result = try await pipeline(lib).run(range: range, allowNetworkPreviews: false) { _ in }
+        XCTAssertEqual(result.analyzedCount, 0)
+        XCTAssertEqual(result.unavailableCount, 1)
+        let net = await lib.networkThumbnailRequests
+        XCTAssertTrue(net.isEmpty)
+    }
+
+    func test_networkOn_usesNetworkPreview() async throws {
+        let lib = FakePhotoLibrary(assets: [info("a", size: 1)],
+                                   networkOnlyThumbnails: ["a": FixtureImages.noisePattern(seed: 1)])
+        let result = try await pipeline(lib).run(range: range, allowNetworkPreviews: true) { _ in }
+        XCTAssertEqual(result.analyzedCount, 1)
+        XCTAssertEqual(result.unavailableCount, 0)
+        let net = await lib.networkThumbnailRequests
+        XCTAssertEqual(net, ["a": 1])
+    }
+
     func test_loosePair_suggestedUnticked_endToEnd() async throws {
         // seed 2 at JPEG q0.5 measures ~0.21: within the grouping bound, outside the auto-tick bound.
         let photo = FixtureImages.noisePattern(seed: 2)
         let lib = FakePhotoLibrary(
             assets: [info("a", offset: 0, size: 1000), info("b", offset: 1, size: 800)],
             thumbnails: ["a": photo, "b": FixtureImages.jpegRoundTrip(photo, quality: 0.5)])
-        let result = try await pipeline(lib).run(range: range) { _ in }
+        let result = try await pipeline(lib).run(range: range, allowNetworkPreviews: true) { _ in }
         XCTAssertEqual(result.suggestions.map(\.id), ["b"])
         XCTAssertEqual(result.suggestions.first?.reason, "Similar to a photo you're keeping")
         XCTAssertEqual(result.suggestions.first?.startsTicked, false)
@@ -64,10 +84,10 @@ final class AnalysisPipelineTests: XCTestCase {
                                    thumbnails: ["a": photo, "b": photo])
         let cache = try AnalysisCache(path: ":memory:")
         let p = try pipeline(lib, cache: cache)
-        _ = try await p.run(range: range) { _ in }
+        _ = try await p.run(range: range, allowNetworkPreviews: true) { _ in }
         let first = await lib.thumbnailRequests
         XCTAssertEqual(first, ["a": 1, "b": 1])
-        let result = try await p.run(range: range) { _ in }
+        let result = try await p.run(range: range, allowNetworkPreviews: true) { _ in }
         let second = await lib.thumbnailRequests
         XCTAssertEqual(second, first)
         XCTAssertEqual(result.analyzedCount, 2)
@@ -77,7 +97,7 @@ final class AnalysisPipelineTests: XCTestCase {
     func test_missingThumbnail_countsUnavailable() async throws {
         let lib = FakePhotoLibrary(assets: [info("a", size: 1), info("gone", offset: 1, size: 2)],
                                    thumbnails: ["a": FixtureImages.gradient()])
-        let result = try await pipeline(lib).run(range: range) { _ in }
+        let result = try await pipeline(lib).run(range: range, allowNetworkPreviews: true) { _ in }
         XCTAssertEqual(result.unavailableCount, 1)
         XCTAssertEqual(result.analyzedCount, 1)
         XCTAssertTrue(result.suggestions.isEmpty)
@@ -91,7 +111,7 @@ final class AnalysisPipelineTests: XCTestCase {
                      info("u1", offset: 2, w: 101, h: 100, size: 10), info("u2", offset: 3, w: 102, h: 100, size: 11)],
             thumbnails: ["x1": same, "x2": same, "u1": FixtureImages.checkerboard(), "u2": FixtureImages.gradient()],
             originals: ["x1": bytes, "x2": bytes])
-        let result = try await pipeline(lib).run(range: range) { _ in }
+        let result = try await pipeline(lib).run(range: range, allowNetworkPreviews: true) { _ in }
         let originals = await lib.originalRequests
         XCTAssertEqual(originals, ["x1": 1, "x2": 1])
         XCTAssertEqual(result.suggestions.count, 1)
@@ -107,7 +127,7 @@ final class AnalysisPipelineTests: XCTestCase {
         let range = self.range
         let task = Task {
             while !Task.isCancelled { await Task.yield() }
-            return try await p.run(range: range) { _ in }
+            return try await p.run(range: range, allowNetworkPreviews: true) { _ in }
         }
         task.cancel()
         do {
@@ -123,7 +143,7 @@ final class AnalysisPipelineTests: XCTestCase {
         let lib = FakePhotoLibrary(assets: ids.enumerated().map { info($1, offset: Double($0), size: Int64($0)) },
                                    thumbnails: Dictionary(uniqueKeysWithValues: ids.map { ($0, img) }))
         let events = Box<[AnalysisProgress]>([])
-        _ = try await pipeline(lib).run(range: range) { p in events.mutate { $0.append(p) } }
+        _ = try await pipeline(lib).run(range: range, allowNetworkPreviews: true) { p in events.mutate { $0.append(p) } }
         let all = events.get
         let fp = all.filter { $0.phase == .fingerprinting }
         XCTAssertGreaterThanOrEqual(fp.count, 3)

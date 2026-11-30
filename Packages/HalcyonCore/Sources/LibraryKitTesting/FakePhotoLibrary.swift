@@ -8,11 +8,14 @@ public enum FakeDeleteBehavior: Sendable { case succeed, cancel }
 public actor FakePhotoLibrary: PhotoLibrary {
     private var store: [AssetInfo]
     private let thumbnails: [String: CGImage]
+    private let networkOnlyThumbnails: [String: CGImage]
     private let originals: [String: Data]
     private let deleteBehavior: FakeDeleteBehavior
     private let authStatus: AuthStatus
 
     public private(set) var thumbnailRequests: [String: Int] = [:]
+    /// Requests that were served (or would need) the network path.
+    public private(set) var networkThumbnailRequests: [String: Int] = [:]
     public private(set) var originalRequests: [String: Int] = [:]
     /// The ids passed to each `delete(ids:)` call, in order.
     public private(set) var deleteRequests: [[String]] = []
@@ -20,12 +23,14 @@ public actor FakePhotoLibrary: PhotoLibrary {
     public init(
         assets: [AssetInfo] = [],
         thumbnails: [String: CGImage] = [:],
+        networkOnlyThumbnails: [String: CGImage] = [:],
         originals: [String: Data] = [:],
         deleteBehavior: FakeDeleteBehavior = .succeed,
         authStatus: AuthStatus = .authorized
     ) {
         self.store = assets
         self.thumbnails = thumbnails
+        self.networkOnlyThumbnails = networkOnlyThumbnails
         self.originals = originals
         self.deleteBehavior = deleteBehavior
         self.authStatus = authStatus
@@ -57,9 +62,12 @@ public actor FakePhotoLibrary: PhotoLibrary {
         if let i = store.firstIndex(where: { $0.id == asset.id }) { store[i] = asset }
     }
 
-    public func thumbnail(for id: String, maxPixel: Int) async throws -> CGImage? {
+    public func thumbnail(for id: String, maxPixel: Int, allowNetwork: Bool) async throws -> CGImage? {
         thumbnailRequests[id, default: 0] += 1
-        return thumbnails[id]
+        if let local = thumbnails[id] { return local }
+        guard allowNetwork else { return nil }
+        networkThumbnailRequests[id, default: 0] += 1
+        return networkOnlyThumbnails[id]
     }
 
     public func originalSHA256(for id: String) async throws -> Data {

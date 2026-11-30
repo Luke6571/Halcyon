@@ -16,8 +16,9 @@ public protocol PhotoLibrary: Sendable {
     func assets(in range: DateRange, mediaTypes: Set<MediaType>) async throws -> [AssetInfo]
     /// Current info for those ids that still exist; missing ids are omitted. Order unspecified.
     func assets(withIDs ids: [String]) async throws -> [AssetInfo]
-    /// nil = no local copy or asset no longer exists.
-    func thumbnail(for id: String, maxPixel: Int) async throws -> CGImage?
+    /// Tries a local preview first; downloads from iCloud only when `allowNetwork` is true.
+    /// nil = unavailable (no usable preview, or asset no longer exists).
+    func thumbnail(for id: String, maxPixel: Int, allowNetwork: Bool) async throws -> CGImage?
     /// SHA-256 of the primary resource, hashed incrementally while streaming.
     /// May download from iCloud; cancelling the task cancels the download.
     func originalSHA256(for id: String) async throws -> Data

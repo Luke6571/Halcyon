@@ -63,6 +63,7 @@ private struct Thumbnail: View {
     let assetID: String
     let maxPixel: Int
     @State private var image: CGImage?
+    @AppStorage("downloadPreviews") private var downloadPreviews = true
 
     var body: some View {
         ZStack {
@@ -74,7 +75,7 @@ private struct Thumbnail: View {
             }
         }
         .task(id: assetID) {
-            image = (try? await library.thumbnail(for: assetID, maxPixel: maxPixel)) ?? nil
+            image = (try? await library.thumbnail(for: assetID, maxPixel: maxPixel, allowNetwork: downloadPreviews)) ?? nil
         }
     }
 }

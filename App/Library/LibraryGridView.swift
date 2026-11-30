@@ -62,6 +62,7 @@ private struct ThumbnailCell: View {
     let library: any PhotoLibrary
     let id: String
     @State private var image: CGImage?
+    @AppStorage("downloadPreviews") private var downloadPreviews = true
 
     var body: some View {
         ZStack {
@@ -77,7 +78,7 @@ private struct ThumbnailCell: View {
         .frame(width: 160, height: 160)
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .task(id: id) {
-            image = (try? await library.thumbnail(for: id, maxPixel: 320)) ?? nil
+            image = (try? await library.thumbnail(for: id, maxPixel: 320, allowNetwork: downloadPreviews)) ?? nil
         }
     }
 }

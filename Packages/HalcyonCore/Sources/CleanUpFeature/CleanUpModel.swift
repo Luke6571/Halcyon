@@ -86,7 +86,7 @@ public final class CleanUpModel {
         let pipeline = self.pipeline
         let run = Task { [self] in
             do {
-                let result = try await pipeline.run(range: normalised) { progress in
+                let result = try await pipeline.run(range: normalised, allowNetworkPreviews: true) { progress in
                     Task { @MainActor in
                         guard self.runID == id, case .analysing = self.state else { return }
                         self.state = .analysing(progress)

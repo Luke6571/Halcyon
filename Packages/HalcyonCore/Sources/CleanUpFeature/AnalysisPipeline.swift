@@ -50,6 +50,7 @@ public actor AnalysisPipeline {
 
     public func run(
         range: DateRange,
+        allowNetworkPreviews: Bool,
         onProgress: @Sendable (AnalysisProgress) -> Void
     ) async throws -> AnalysisResult {
         try Task.checkCancellation()
@@ -59,7 +60,8 @@ public actor AnalysisPipeline {
         let library = self.library, cache = self.cache, printer = self.printer
         var processed = 0
         let outcomes: [AnalyzedAsset?] = try await Self.boundedMap(assets, limit: maxConcurrency, work: { info in
-            try await Self.fingerprint(info, library: library, cache: cache, printer: printer)
+            try await Self.fingerprint(info, library: library, cache: cache, printer: printer,
+                                       allowNetwork: allowNetworkPreviews)
         }, each: {
             processed += 1
             onProgress(AnalysisProgress(processed: processed, total: assets.count, phase: .fingerprinting))
@@ -103,14 +105,16 @@ public actor AnalysisPipeline {
 
     /// nil = unavailable (skipped). Only cancellation is rethrown.
     private static func fingerprint(
-        _ info: AssetInfo, library: any PhotoLibrary, cache: AnalysisCache, printer: FeaturePrinter
+        _ info: AssetInfo, library: any PhotoLibrary, cache: AnalysisCache, printer: FeaturePrinter,
+        allowNetwork: Bool
     ) async throws -> AnalyzedAsset? {
         if let hit = try? cache.fetch(assetID: info.id, modificationDate: info.modificationDate) {
             return AnalyzedAsset(info: info, dHash: hit.dHash, featurePrint: hit.featurePrint, sha256: hit.sha256)
         }
         let image: CGImage?
         do {
-            image = try await library.thumbnail(for: info.id, maxPixel: thumbnailMaxPixel)
+            image = try await library.thumbnail(for: info.id, maxPixel: thumbnailMaxPixel,
+                                                allowNetwork: allowNetwork)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
