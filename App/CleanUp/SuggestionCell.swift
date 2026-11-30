@@ -85,7 +85,9 @@ private struct Thumbnail: View {
             }
         }
         .task(id: assetID) {
-            image = (try? await library.thumbnail(for: assetID, maxPixel: maxPixel, allowNetwork: downloadPreviews)) ?? nil
+            if let quick = (try? await library.thumbnail(for: assetID, maxPixel: maxPixel, allowNetwork: false)) ?? nil { image = quick }
+            guard !Task.isCancelled else { return }
+            if let sharp = (try? await library.sharpPreview(for: assetID, maxPixel: maxPixel, allowNetwork: downloadPreviews)) ?? nil { image = sharp }
         }
     }
 }

@@ -78,7 +78,9 @@ private struct ThumbnailCell: View {
         .frame(width: 160, height: 160)
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .task(id: id) {
-            image = (try? await library.thumbnail(for: id, maxPixel: 320, allowNetwork: downloadPreviews)) ?? nil
+            if let quick = (try? await library.thumbnail(for: id, maxPixel: 320, allowNetwork: false)) ?? nil { image = quick }
+            guard !Task.isCancelled else { return }
+            if let sharp = (try? await library.sharpPreview(for: id, maxPixel: 320, allowNetwork: downloadPreviews)) ?? nil { image = sharp }
         }
     }
 }

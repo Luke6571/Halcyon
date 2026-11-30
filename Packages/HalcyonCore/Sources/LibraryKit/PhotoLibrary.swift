@@ -19,9 +19,18 @@ public protocol PhotoLibrary: Sendable {
     /// Tries a local preview first; downloads from iCloud only when `allowNetwork` is true.
     /// nil = unavailable (no usable preview, or asset no longer exists).
     func thumbnail(for id: String, maxPixel: Int, allowNetwork: Bool) async throws -> CGImage?
+    /// For display: a sharp local image, else a sharp iCloud download (when `allowNetwork`),
+    /// and only then a low-quality local preview. Unlike `thumbnail`, it prefers iCloud over a blurry local copy.
+    func sharpPreview(for id: String, maxPixel: Int, allowNetwork: Bool) async throws -> CGImage?
     /// SHA-256 of the primary resource, hashed incrementally while streaming.
     /// May download from iCloud; cancelling the task cancels the download.
     func originalSHA256(for id: String) async throws -> Data
     /// Returns ids actually deleted; throws `.userCancelled`.
     func delete(ids: [String]) async throws -> Set<String>
+}
+
+public extension PhotoLibrary {
+    func sharpPreview(for id: String, maxPixel: Int, allowNetwork: Bool) async throws -> CGImage? {
+        try await thumbnail(for: id, maxPixel: maxPixel, allowNetwork: allowNetwork)
+    }
 }

@@ -150,6 +150,17 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
                                       timeout: Self.networkPreviewTimeout)
     }
 
+    public func sharpPreview(for id: String, maxPixel: Int, allowNetwork: Bool) async throws -> CGImage? {
+        guard let asset = fetchAsset(id) else { return nil }
+        let target = CGSize(width: maxPixel, height: maxPixel)
+        // (a) local high quality, (b) iCloud high quality if allowed, (c) any local image incl. degraded.
+        if let image = try await requestImage(asset, target, mode: .highQualityFormat, network: false) { return image }
+        if allowNetwork, let image = try await requestImage(asset, target, mode: .highQualityFormat, network: true,
+                                                             timeout: Self.networkPreviewTimeout) { return image }
+        return try await requestImage(asset, target, mode: .opportunistic, network: false, acceptDegraded: true,
+                                      resize: .fast)
+    }
+
     /// One cancellable PhotoKit image request; its continuation resumes exactly once,
     /// even if PhotoKit never calls back after cancellation.
     private func requestImage(

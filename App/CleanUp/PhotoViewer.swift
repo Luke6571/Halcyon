@@ -105,6 +105,9 @@ private struct ViewerImage: View {
             Rectangle().fill(.quaternary)
             if let image {
                 Image(decorative: image, scale: 1).resizable().scaledToFit()
+                    .overlay(alignment: .bottomTrailing) {
+                        if loading { ProgressView().controlSize(.small).padding(10) }
+                    }
             } else if loading {
                 ProgressView()
             } else {
@@ -114,9 +117,13 @@ private struct ViewerImage: View {
         .task(id: "\(assetID)-\(allowNetwork)") {
             loading = true
             image = nil
-            let loaded = (try? await library.thumbnail(for: assetID, maxPixel: 1600, allowNetwork: allowNetwork)) ?? nil
+            // Show whatever is on this Mac at once, then swap in a sharp copy (downloaded if needed).
+            let quick = (try? await library.thumbnail(for: assetID, maxPixel: 1600, allowNetwork: false)) ?? nil
             guard !Task.isCancelled else { return }
-            image = loaded
+            if let quick { image = quick }
+            let sharp = (try? await library.sharpPreview(for: assetID, maxPixel: 1600, allowNetwork: allowNetwork)) ?? nil
+            guard !Task.isCancelled else { return }
+            if let sharp { image = sharp }
             loading = false
         }
     }
