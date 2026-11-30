@@ -73,4 +73,11 @@ final class ClutterClassifierTests: XCTestCase {
         XCTAssertTrue(s.allSatisfy { $0.keeperID == nil })
         XCTAssertEqual(s[0].kind, .clutter(.screenshot))
     }
+
+    func test_precedence_darkBeatsAccidentalAndVeryBlurry() {
+        check(q(sharp: 0.0001, luma: 0.02, dark: 0.95, aes: -0.9), .dark, "Almost completely black", true)
+    }
+    func test_precedence_accidentalBeatsVeryBlurry() {
+        check(q(sharp: 0.0001, luma: 0.1, aes: -0.9), .accidental, "Looks like an accidental shot", true)
+    }
 }

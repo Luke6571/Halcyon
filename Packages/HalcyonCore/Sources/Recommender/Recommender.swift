@@ -24,9 +24,12 @@ public enum Recommender {
 
     private static func suggestions(
         in group: DuplicateGroup,
-        quality: (String) -> QualitySignals?,
+        quality rawQuality: (String) -> QualitySignals?,
         similarity: (_ keeperID: String, _ memberID: String) -> NearSimilarity?
     ) -> [Suggestion] {
+        // Missing signals never change a keeper: if any member lacks them, use today's rule for the whole group.
+        let complete = group.members.allSatisfy { rawQuality($0.id) != nil }
+        func quality(_ id: String) -> QualitySignals? { complete ? rawQuality(id) : nil }
         guard let keeper = keeper(of: group, quality: quality, similarity: similarity) else { return [] }
         let keeperArea = area(keeper)
         return group.members.compactMap { member in
@@ -108,7 +111,7 @@ public enum Recommender {
         similarity: (String, String) -> NearSimilarity?
     ) -> Bool {
         if group.kind == .exact { return true }
-        guard let s = similarity(a.id, b.id) else { return false }
+        guard let s = similarity(a.id, b.id) else { return false } // a = current best, b = candidate
         return s.distance <= Thresholds.autoTickDistance && s.hamming <= Thresholds.autoTickHamming
     }
 
@@ -125,7 +128,7 @@ public enum Recommender {
         for c in pool.dropFirst() {
             // 1. Downscale: a clearly larger copy of the same shot wins.
             let ac = Double(area(c)), ab = Double(area(best))
-            if isSameShot(c, best, group: group, similarity: similarity) {
+            if isSameShot(best, c, group: group, similarity: similarity) {
                 if ac >= ab * T.downscaleAreaRatio { best = c; continue }
                 if ab >= ac * T.downscaleAreaRatio { continue }
             }

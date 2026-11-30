@@ -11,9 +11,10 @@ final class KeeperQualityTests: XCTestCase {
                   pixelWidth: w, pixelHeight: h, fileSize: size,
                   isFavorite: fav, isScreenshot: false, isInUserAlbum: album, hasAdjustments: false)
     }
-    private func sig(sharp: Double = 0.01, dark: Double = 0, bright: Double = 0, eyes: Int = 0) -> QualitySignals {
+    private func sig(sharp: Double = 0.01, dark: Double = 0, bright: Double = 0, eyes: Int = 0,
+                     face: Double? = 0.5, aes: Double? = nil) -> QualitySignals {
         QualitySignals(sharpness: sharp, meanLuma: 0.5, darkFraction: dark, brightFraction: bright,
-                       faceCount: 1, faceQuality: 0.5, eyesClosedCount: eyes)
+                       aesthetics: aes, faceCount: 1, faceQuality: face, eyesClosedCount: eyes)
     }
     private func sim(_ d: Float) -> (String, String) -> NearSimilarity? { { _, _ in NearSimilarity(distance: d, hamming: 2) } }
 
@@ -83,5 +84,49 @@ final class KeeperQualityTests: XCTestCase {
         let q: [String: QualitySignals] = ["a": sig(eyes: 1), "b": sig()]
         let s = Recommender.suggestions(for: [g], quality: { q[$0] }, similarity: sim(0.1))
         XCTAssertEqual(s[0].reason, "Exact duplicate of a photo you're keeping")
+    }
+
+    /// Keeper is "b" (listed second, larger area loses nothing: equal area, so only the quality step decides).
+    private func reason(_ a: QualitySignals, _ b: QualitySignals) -> (keeper: String?, reason: String?) {
+        let g = DuplicateGroup(kind: .near, members: [asset("a"), asset("b")])
+        let q: [String: QualitySignals] = ["a": a, "b": b]
+        let s = Recommender.suggestions(for: [g], quality: { q[$0] }, similarity: sim(0.1))
+        return (s.first?.keeperID, s.first?.reason)
+    }
+
+    func test_faces_decideAndReason() {
+        let r = reason(sig(face: 0.3), sig(face: 0.5))
+        XCTAssertEqual(r.keeper, "b")
+        XCTAssertEqual(r.reason, "Near-duplicate · faces look better in the kept shot")
+        // within margin: today's rule (equal everything -> lowest id "a" keeps)
+        XCTAssertEqual(reason(sig(face: 0.45), sig(face: 0.5)).keeper, "a")
+    }
+
+    func test_sharpness_decideAndReason() {
+        let r = reason(sig(sharp: 0.005), sig(sharp: 0.01))
+        XCTAssertEqual(r.keeper, "b")
+        XCTAssertEqual(r.reason, "Near-duplicate · blurrier than the kept shot")
+    }
+
+    func test_exposure_marginApplies() {
+        XCTAssertEqual(reason(sig(dark: 0.1), sig()).keeper, "a")
+        XCTAssertEqual(reason(sig(dark: 0.2), sig()).keeper, "b")
+    }
+
+    func test_aesthetics_decideAndReason() {
+        let r = reason(sig(aes: -0.2), sig(aes: 0.2))
+        XCTAssertEqual(r.keeper, "b")
+        XCTAssertEqual(r.reason, "Near-duplicate · lower quality than the kept shot")
+        XCTAssertEqual(reason(sig(aes: 0.1), sig(aes: 0.2)).keeper, "a")
+    }
+
+    func test_anyMemberMissingSignals_usesTodaysRuleForWholeGroup() {
+        // a: eyes closed (largest), b: no signals, c: eyes open. Today's rule keeps a.
+        let g = DuplicateGroup(kind: .near, members: [asset("a", w: 120, h: 100), asset("b"), asset("c")])
+        let q: [String: QualitySignals] = ["a": sig(eyes: 1), "c": sig()]
+        let s = Recommender.suggestions(for: [g], quality: { q[$0] }, similarity: sim(0.1))
+        XCTAssertEqual(Set(s.map(\.id)), ["b", "c"])
+        XCTAssertTrue(s.allSatisfy { $0.keeperID == "a" })
+        XCTAssertFalse(s.contains { $0.reason.contains("eyes") })
     }
 }
