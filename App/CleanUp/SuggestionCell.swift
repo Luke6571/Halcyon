@@ -25,6 +25,7 @@ struct SuggestionCell: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(alignment: .topLeading) { badge }
                 .overlay(alignment: .bottomTrailing) { keeperInset }
+                .overlay(alignment: .topTrailing) { kindBadge }
                 .overlay {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(selected ? Color.accentColor : (ticked ? Color.red.opacity(0.7) : .clear), lineWidth: 3)
@@ -53,6 +54,32 @@ struct SuggestionCell: View {
         .buttonStyle(.plain)
         .padding(8)
         .help(kept ? "Kept. Click to move back to Maybe" : (ticked ? "Move to Maybe" : "Move to To Delete"))
+    }
+
+    private var clutterSymbol: (name: String, label: String)? {
+        guard case .clutter(let kind) = suggestion.kind else { return nil }
+        switch kind {
+        case .screenshot: return ("camera.viewfinder", "Screenshot")
+        case .blurry, .veryBlurry: return ("drop", "Blurry")
+        case .dark: return ("moon.fill", "Dark")
+        case .accidental: return ("hand.raised", "Accidental shot")
+        case .utility: return ("doc.text", "Utility photo")
+        case .lowQuality: return ("wand.and.stars.inverse", "Low quality")
+        }
+    }
+
+    @ViewBuilder private var kindBadge: some View {
+        if let symbol = clutterSymbol {
+            Image(systemName: symbol.name)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(6)
+                .background(.black.opacity(0.5), in: Circle())
+                .shadow(radius: 2)
+                .padding(8)
+                .help(symbol.label)
+                .accessibilityLabel(symbol.label)
+        }
     }
 
     @ViewBuilder private var keeperInset: some View {

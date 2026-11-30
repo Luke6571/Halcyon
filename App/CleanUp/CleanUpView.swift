@@ -83,10 +83,15 @@ struct CleanUpView: View {
 
     // MARK: Results
 
-    private var currentItems: [Suggestion] { switch model.tab {
-        case .toDelete: model.toDeleteItems
-        case .maybe: model.maybeItems
-        case .kept: model.keptItems
+    private var currentItems: [Suggestion] { model.visibleItems }
+
+    private static func title(_ filter: ResultsFilter) -> String {
+        switch filter {
+        case .all: "All"
+        case .duplicates: "Duplicates"
+        case .screenshots: "Screenshots"
+        case .blurry: "Blurry"
+        case .otherClutter: "Other clutter"
         }
     }
 
@@ -102,13 +107,22 @@ struct CleanUpView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .frame(maxWidth: 400)
+                Picker("Filter", selection: $model.filter) {
+                    ForEach(ResultsFilter.allCases, id: \.self) { f in
+                        Text("\(Self.title(f)) \(model.count(model.tab, f))").tag(f)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 640)
                 tabActions
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 8)
             ScrollView {
                 if currentItems.isEmpty {
-                    Text(model.tab == .toDelete ? "Nothing to delete — check Maybe"
+                    Text(model.filter != .all ? "Nothing here for this filter"
+                         : model.tab == .toDelete ? "Nothing to delete — check Maybe"
                          : model.tab == .kept ? "No kept photos in these results" : "Nothing here")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity).padding(.top, 60)
@@ -174,17 +188,20 @@ struct CleanUpView: View {
     }
 
     private var bottomBar: some View {
-        HStack {
-            Text("\(model.toDeleteItems.count) of \(model.suggestions.count) selected")
+        // Delete acts on ticked items matching the filter, so the counts follow the filter too.
+        let selected = model.count(.toDelete, model.filter)
+        let total = selected + model.count(.maybe, model.filter) + model.count(.kept, model.filter)
+        return HStack {
+            Text("\(selected) of \(total) selected")
                 .foregroundStyle(.secondary)
             Spacer()
             if model.state == .deleting { ProgressView().controlSize(.small) }
             Button(role: .destructive) { Task { await model.deleteTicked() } } label: {
-                Text("Delete \(model.toDeleteItems.count) \(model.toDeleteItems.count == 1 ? "item" : "items")")
+                Text("Delete \(selected) \(selected == 1 ? "item" : "items")")
             }
             .buttonStyle(.borderedProminent)
             .tint(.red)
-            .disabled(model.toDeleteItems.isEmpty || model.state == .deleting)
+            .disabled(selected == 0 || model.state == .deleting)
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
         .background(.bar)

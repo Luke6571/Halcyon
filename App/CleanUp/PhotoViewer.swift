@@ -11,21 +11,16 @@ struct PhotoViewer: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
 
-    private var items: [Suggestion] {
-        switch model.tab {
-        case .toDelete: model.toDeleteItems
-        case .maybe: model.maybeItems
-        case .kept: model.keptItems
-        }
-    }
+    private var items: [Suggestion] { model.visibleItems }
     private var index: Int? { items.firstIndex { $0.id == currentID } }
     private var current: Suggestion? { index.map { items[$0] } }
+    private var hasKeeper: Bool { current.flatMap { model.keeper(for: $0) } != nil }
 
     var body: some View {
         VStack(spacing: 0) {
             if let s = current {
                 HStack(alignment: .top, spacing: 20) {
-                    pane(title: "This photo", id: s.id, asset: s.asset, reason: s.reason)
+                    pane(title: model.keeper(for: s) == nil ? "Photo" : "This photo", id: s.id, asset: s.asset, reason: s.reason)
                     if let keeper = model.keeper(for: s) {
                         pane(title: model.isQueuedForDeletion(keeper.id) ? "Also deleting" : "Keeping",
                              id: keeper.id, asset: keeper, reason: nil)
@@ -53,9 +48,9 @@ struct PhotoViewer: View {
                 if let index { Text("\(index + 1) of \(items.count)").foregroundStyle(.secondary).monospacedDigit() }
                 Spacer()
                 Button("Delete both (B)") { _ = actOnCurrent(model.deleteBoth) }
-                    .disabled(current.flatMap { model.keeper(for: $0) } == nil)
+                    .disabled(!hasKeeper)
                 Button("Swap (S)") { _ = actOnCurrent(model.swapKeeper) }
-                    .disabled(current.flatMap { model.keeper(for: $0) } == nil)
+                    .disabled(!hasKeeper)
                 Text("D delete · M maybe · K keep · B delete both · S swap · Esc close")
                     .font(.caption).foregroundStyle(.secondary)
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -74,8 +69,8 @@ struct PhotoViewer: View {
         .onKeyPress(characters: ["d", "D"]) { _ in moveCurrent(to: .toDelete) }
         .onKeyPress(characters: ["m", "M"]) { _ in moveCurrent(to: .maybe) }
         .onKeyPress(characters: ["k", "K"]) { _ in moveCurrent(to: .kept) }
-        .onKeyPress(characters: ["b", "B"]) { _ in actOnCurrent(model.deleteBoth) }
-        .onKeyPress(characters: ["s", "S"]) { _ in actOnCurrent(model.swapKeeper) }
+        .onKeyPress(characters: ["b", "B"]) { _ in hasKeeper ? actOnCurrent(model.deleteBoth) : .handled }
+        .onKeyPress(characters: ["s", "S"]) { _ in hasKeeper ? actOnCurrent(model.swapKeeper) : .handled }
     }
 
     private func step(_ delta: Int) {
@@ -108,6 +103,14 @@ struct PhotoViewer: View {
         return .handled
     }
 
+    private func qualityLine(_ id: String) -> String {
+        guard let q = model.quality(for: id) else { return "No quality data" }
+        let aesthetics = q.aesthetics.map { $0.formatted(.number.precision(.fractionLength(2))) } ?? "–"
+        return "Sharpness \(q.sharpness.formatted(.number.precision(.fractionLength(4)))) · Quality \(aesthetics) · "
+            + "Brightness \(q.meanLuma.formatted(.percent.precision(.fractionLength(0)))) · "
+            + "Faces \(q.faceCount) · Eyes closed \(q.eyesClosedCount)"
+    }
+
     private func pane(title: String, id: String, asset: AssetInfo, reason: String?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.headline)
@@ -119,6 +122,7 @@ struct PhotoViewer: View {
                 Text("\(asset.pixelWidth) × \(asset.pixelHeight) px")
                 Text(asset.fileSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "Size unknown")
                 Text(asset.creationDate.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "Date unknown")
+                Text(qualityLine(id)).monospacedDigit()
             }
             .font(.caption).foregroundStyle(.secondary)
         }
