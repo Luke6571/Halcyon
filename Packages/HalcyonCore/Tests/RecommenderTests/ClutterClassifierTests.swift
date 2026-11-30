@@ -1,0 +1,76 @@
+import XCTest
+import Foundation
+import LibraryKit
+import AnalysisKit
+@testable import Recommender
+
+final class ClutterClassifierTests: XCTestCase {
+    private func asset(_ id: String, shot: Bool = false, fav: Bool = false, album: Bool = false) -> AssetInfo {
+        AssetInfo(id: id, creationDate: nil, modificationDate: nil, mediaType: .image,
+                  pixelWidth: 100, pixelHeight: 100, fileSize: 1,
+                  isFavorite: fav, isScreenshot: shot, isInUserAlbum: album, hasAdjustments: false)
+    }
+    private func q(sharp: Double = 0.01, luma: Double = 0.5, dark: Double = 0, aes: Double? = nil,
+                   util: Bool? = nil, faces: Int = 0) -> QualitySignals {
+        QualitySignals(sharpness: sharp, meanLuma: luma, darkFraction: dark, brightFraction: 0,
+                       aesthetics: aes, isUtility: util, faceCount: faces)
+    }
+    private func check(_ s: QualitySignals, _ kind: ClutterKind, _ reason: String, _ ticked: Bool,
+                       file: StaticString = #filePath, line: UInt = #line) {
+        let c = ClutterClassifier.classify(asset("a"), s)
+        XCTAssertEqual(c?.kind, kind, file: file, line: line)
+        XCTAssertEqual(c?.reason, reason, file: file, line: line)
+        XCTAssertEqual(c?.startsTicked, ticked, file: file, line: line)
+    }
+
+    func test_dark() { check(q(luma: 0.02, dark: 0.95), .dark, "Almost completely black", true) }
+    func test_accidental() { check(q(luma: 0.1, aes: -0.8), .accidental, "Looks like an accidental shot", true) }
+    func test_veryBlurry() { check(q(sharp: 0.0001, aes: -0.1), .veryBlurry, "Very blurry", true) }
+    func test_screenshot() {
+        let c = ClutterClassifier.classify(asset("a", shot: true), nil)
+        XCTAssertEqual(c?.kind, .screenshot)
+        XCTAssertEqual(c?.reason, "Screenshot")
+        XCTAssertEqual(c?.startsTicked, false)
+    }
+    func test_utility() { check(q(util: true), .utility, "Looks like a utility photo (receipt, document, note)", false) }
+    func test_blurry() { check(q(sharp: 0.001), .blurry, "Blurry", false) }
+    func test_lowQuality() { check(q(aes: -0.4), .lowQuality, "Low quality", false) }
+    func test_normal_notClutter() { XCTAssertNil(ClutterClassifier.classify(asset("a"), q(aes: 0.2))) }
+
+    func test_darkModeScreenshot_isScreenshotNotDark() {
+        let c = ClutterClassifier.classify(asset("a", shot: true), q(luma: 0.02, dark: 0.95))
+        XCTAssertEqual(c?.kind, .screenshot)
+        XCTAssertEqual(c?.startsTicked, false)
+    }
+    func test_utilityNeverTicked() {
+        let c = ClutterClassifier.classify(asset("a"), q(luma: 0.1, aes: -0.8, util: true))
+        XCTAssertNotEqual(c?.kind, .accidental)
+        XCTAssertEqual(c?.startsTicked, false)
+    }
+    func test_favouriteNeverClutter() {
+        XCTAssertNil(ClutterClassifier.classify(asset("a", shot: true, fav: true), q(luma: 0.02, dark: 0.95)))
+    }
+    func test_albumPhotoUnticked_withSuffix() {
+        let s = ClutterClassifier.suggestions(for: [asset("a", album: true)],
+                                              quality: { _ in self.q(luma: 0.02, dark: 0.95) }, excluding: [])
+        XCTAssertEqual(s[0].reason, "Almost completely black · in an album")
+        XCTAssertFalse(s[0].startsTicked)
+    }
+    func test_nilSignals_notClutter_exceptScreenshot() {
+        let s = ClutterClassifier.suggestions(for: [asset("a"), asset("b", shot: true)],
+                                              quality: { _ in nil }, excluding: [])
+        XCTAssertEqual(s.map(\.id), ["b"])
+    }
+    func test_excludedIDs_skipped() {
+        let s = ClutterClassifier.suggestions(for: [asset("a", shot: true), asset("b", shot: true)],
+                                              quality: { _ in nil }, excluding: ["a"])
+        XCTAssertEqual(s.map(\.id), ["b"])
+    }
+    func test_eachClutterHasOwnGroup_noKeeper() {
+        let s = ClutterClassifier.suggestions(for: [asset("a", shot: true), asset("b", shot: true)],
+                                              quality: { _ in nil }, excluding: [])
+        XCTAssertNotEqual(s[0].groupID, s[1].groupID)
+        XCTAssertTrue(s.allSatisfy { $0.keeperID == nil })
+        XCTAssertEqual(s[0].kind, .clutter(.screenshot))
+    }
+}
