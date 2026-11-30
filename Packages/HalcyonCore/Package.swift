@@ -27,7 +27,7 @@ let package = Package(
         .target(name: "Recommender", dependencies: ["AnalysisKit", "LibraryKit"]),
         .target(name: "PreferenceKit", dependencies: ["AnalysisKit", "LibraryKit", "HalcyonStore"]),
         .target(name: "CleanUpFeature", dependencies: [
-            "LibraryKit", "AnalysisKit", "HalcyonStore", "Recommender",
+            "LibraryKit", "AnalysisKit", "HalcyonStore", "Recommender", "PreferenceKit",
         ]),
         .testTarget(name: "LibraryKitTests", dependencies: ["LibraryKit", "LibraryKitTesting"]),
         .testTarget(name: "HalcyonStoreTests", dependencies: [
@@ -38,7 +38,7 @@ let package = Package(
         .testTarget(name: "AnalysisKitTests", dependencies: ["AnalysisKit", "TestSupport"]),
         .testTarget(name: "CleanUpFeatureTests", dependencies: [
             "CleanUpFeature", "LibraryKitTesting", "TestSupport",
-            "LibraryKit", "AnalysisKit", "HalcyonStore", "Recommender",
+            "LibraryKit", "AnalysisKit", "HalcyonStore", "Recommender", "PreferenceKit",
         ]),
         .testTarget(name: "PreferenceKitTests", dependencies: [
             "PreferenceKit", "AnalysisKit", "LibraryKit", "HalcyonStore",

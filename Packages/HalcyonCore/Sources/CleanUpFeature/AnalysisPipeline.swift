@@ -3,6 +3,7 @@ import Foundation
 import AnalysisKit
 import HalcyonStore
 import LibraryKit
+import PreferenceKit
 import Recommender
 
 public struct AnalysisProgress: Sendable, Equatable {
@@ -26,9 +27,20 @@ public struct AnalysisResult: Sendable {
     public let keepers: [String: AssetInfo]
     /// assetID -> quality signals, for every analysed asset whose signals are known.
     public let quality: [String: QualitySignals]
+    /// assetID -> image embedding, for every analysed asset that has one.
+    public let embeddings: [String: [Float]]
+    /// assetID -> full preference feature vector, for every asset with an embedding.
+    public let features: [String: [Float]]
+    /// Generation of the preference snapshot used for this run, if any.
+    public let preferenceGeneration: Int?
 
     public init(suggestions: [Suggestion], unavailableCount: Int, analyzedCount: Int,
-                keepers: [String: AssetInfo] = [:], quality: [String: QualitySignals] = [:]) {
+                keepers: [String: AssetInfo] = [:], quality: [String: QualitySignals] = [:],
+                embeddings: [String: [Float]] = [:], features: [String: [Float]] = [:],
+                preferenceGeneration: Int? = nil) {
+        self.embeddings = embeddings
+        self.features = features
+        self.preferenceGeneration = preferenceGeneration
         self.quality = quality
         self.keepers = keepers
         self.suggestions = suggestions
@@ -62,6 +74,7 @@ public actor AnalysisPipeline {
     public func run(
         range: DateRange,
         allowNetworkPreviews: Bool,
+        preference: PreferenceSnapshot? = nil,
         onProgress: @Sendable (AnalysisProgress) -> Void
     ) async throws -> AnalysisResult {
         let previous = current
@@ -72,12 +85,14 @@ public actor AnalysisPipeline {
         }
         defer { finish.finish() }
         if let previous { try await Self.wait(for: previous) }
-        return try await execute(range: range, allowNetworkPreviews: allowNetworkPreviews, onProgress: onProgress)
+        return try await execute(range: range, allowNetworkPreviews: allowNetworkPreviews, preference: preference,
+                                 onProgress: onProgress)
     }
 
     private func execute(
         range: DateRange,
         allowNetworkPreviews: Bool,
+        preference: PreferenceSnapshot?,
         onProgress: @Sendable (AnalysisProgress) -> Void
     ) async throws -> AnalysisResult {
         try Task.checkCancellation()
@@ -86,7 +101,7 @@ public actor AnalysisPipeline {
         // 1. Fingerprint (cache first), bounded concurrency.
         let library = self.library, cache = self.cache, worker = self.worker
         var processed = 0
-        let outcomes: [(asset: AnalyzedAsset, quality: QualitySignals?)?] = try await Self.boundedMap(assets, limit: maxConcurrency, work: { info in
+        let outcomes: [Fingerprint?] = try await Self.boundedMap(assets, limit: maxConcurrency, work: { info in
             try await Self.fingerprint(info, library: library, cache: cache, worker: worker,
                                        allowNetwork: allowNetworkPreviews)
         }, each: {
@@ -95,7 +110,17 @@ public actor AnalysisPipeline {
         })
         var analyzed = outcomes.compactMap { $0?.asset }
         var qualityByID: [String: QualitySignals] = [:]
-        for o in outcomes { if let o, let q = o.quality { qualityByID[o.asset.info.id] = q } }
+        var embeddingByID: [String: [Float]] = [:]
+        for o in outcomes {
+            guard let o else { continue }
+            if let q = o.quality { qualityByID[o.asset.info.id] = q }
+            if let e = o.embedding { embeddingByID[o.asset.info.id] = e }
+        }
+        var featuresByID: [String: [Float]] = [:]
+        for a in analyzed {
+            guard let e = embeddingByID[a.info.id] else { continue }
+            featuresByID[a.info.id] = PreferenceFeatures.vector(embedding: e, quality: qualityByID[a.info.id], asset: a.info)
+        }
         let unavailable = assets.count - analyzed.count
 
         // 2. Checksum exact-duplicate candidates only.
@@ -126,24 +151,50 @@ public actor AnalysisPipeline {
             similarity: { keeperID, memberID in
                 guard let k = analyzedByID[keeperID], let m = analyzedByID[memberID] else { return nil }
                 return k.similarity(to: m)
+            },
+            pairPreference: { a, b in
+                guard let preference, let fa = featuresByID[a], let fb = featuresByID[b] else { return nil }
+                return preference.pBetter(fa, fb).map(Double.init)
             })
         // Every member of every group (keepers included) is excluded: duplicates win over clutter.
         let grouped = Set(groups.flatMap(\.members).map(\.id))
         let clutter = ClutterClassifier.suggestions(for: analyzed.map(\.info), quality: { qualityByID[$0] },
                                                     excluding: grouped)
-        let suggestions = duplicateSuggestions + clutter
+        var suggestions = duplicateSuggestions
+        if let preference {
+            let pRemove: (String) -> Double? = { id in
+                featuresByID[id].flatMap { preference.pRemove($0) }.map(Double.init)
+            }
+            let adjusted = LearnedSuggester.adjust(clutter, pRemove: pRemove, qualified: preference.status.qualified,
+                                                   protected: preference.protectedKeeps)
+            let learned = LearnedSuggester.suggestions(
+                for: analyzed.map(\.info), pRemove: pRemove, qualified: preference.status.qualified,
+                protected: preference.protectedKeeps, excluding: grouped.union(clutter.map(\.id)))
+            suggestions += adjusted + learned
+        } else {
+            suggestions += clutter
+        }
         let byID = Dictionary(groups.flatMap(\.members).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var keepers: [String: AssetInfo] = [:]
         for s in duplicateSuggestions { if let k = s.keeperID { keepers[k] = byID[k] } }
         return AnalysisResult(suggestions: suggestions, unavailableCount: unavailable,
-                              analyzedCount: analyzed.count, keepers: keepers, quality: qualityByID)
+                              analyzedCount: analyzed.count, keepers: keepers, quality: qualityByID,
+                              embeddings: embeddingByID, features: featuresByID,
+                              preferenceGeneration: preference?.generation)
     }
 
-    /// nil = unavailable (skipped). Only cancellation is rethrown.
+    private struct Fingerprint: Sendable {
+        var asset: AnalyzedAsset
+        var quality: QualitySignals?
+        var embedding: [Float]?
+    }
+
+    /// nil = unavailable (skipped). Only cancellation is rethrown. The preview is read at most once:
+    /// whatever is missing (analysis, quality, embedding) is computed from that single image.
     private static func fingerprint(
         _ info: AssetInfo, library: any PhotoLibrary, cache: AnalysisCache, worker: VisionWorker,
         allowNetwork: Bool
-    ) async throws -> (asset: AnalyzedAsset, quality: QualitySignals?)? {
+    ) async throws -> Fingerprint? {
         func preview() async throws -> CGImage? {
             do {
                 return try await library.thumbnail(for: info.id, maxPixel: thumbnailMaxPixel,
@@ -154,23 +205,54 @@ public actor AnalysisPipeline {
                 return nil
             }
         }
-        if let hit = try? await cache.fetchAsync(assetID: info.id, modificationDate: info.modificationDate) {
-            let asset = AnalyzedAsset(info: info, dHash: hit.dHash, featurePrint: hit.featurePrint, sha256: hit.sha256)
-            if let q = try? await cache.fetchQualityAsync(assetID: info.id, modificationDate: info.modificationDate) {
-                return (asset, q)
-            }
-            // Analysed before quality signals existed: re-read the preview for them only.
-            guard let image = try await preview() else { return (asset, nil) }
-            let q: QualitySignals
+        /// nil when there is no embedder or embedding failed; embeddings are optional.
+        func embed(_ image: CGImage) async throws -> [Float]? {
+            guard let id = worker.embedderID else { return nil }
+            let vector: [Float]?
             do {
-                q = try await worker.quality(image)
+                vector = try await worker.embed(image)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                return (asset, nil)
+                return nil
             }
-            try? await cache.upsertQualityAsync(assetID: info.id, modificationDate: info.modificationDate, q)
-            return (asset, q)
+            guard let vector else { return nil }
+            try? await cache.upsertEmbeddingAsync(assetID: info.id, modificationDate: info.modificationDate,
+                                                  embedderID: id, vector)
+            return vector
+        }
+        var cachedEmbedding: [Float]?
+        if let id = worker.embedderID {
+            cachedEmbedding = try? await cache.fetchEmbeddingAsync(
+                assetID: info.id, modificationDate: info.modificationDate, embedderID: id)
+        }
+        let wantsEmbedding = worker.embedderID != nil && cachedEmbedding == nil
+
+        if let hit = try? await cache.fetchAsync(assetID: info.id, modificationDate: info.modificationDate) {
+            let asset = AnalyzedAsset(info: info, dHash: hit.dHash, featurePrint: hit.featurePrint, sha256: hit.sha256)
+            let cachedQuality = try? await cache.fetchQualityAsync(assetID: info.id, modificationDate: info.modificationDate)
+            if cachedQuality != nil, !wantsEmbedding {
+                return Fingerprint(asset: asset, quality: cachedQuality, embedding: cachedEmbedding)
+            }
+            // Missing quality and/or embedding: one preview read serves both. An unreadable preview
+            // still counts as analysed.
+            guard let image = try await preview() else {
+                return Fingerprint(asset: asset, quality: cachedQuality, embedding: cachedEmbedding)
+            }
+            var quality = cachedQuality
+            if quality == nil {
+                do {
+                    let q = try await worker.quality(image)
+                    try? await cache.upsertQualityAsync(assetID: info.id, modificationDate: info.modificationDate, q)
+                    quality = q
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    quality = nil
+                }
+            }
+            let embedding = wantsEmbedding ? try await embed(image) : cachedEmbedding
+            return Fingerprint(asset: asset, quality: quality, embedding: embedding)
         }
         guard let image = try await preview() else { return nil }
         let fp: FeaturePrint, hash: UInt64, q: QualitySignals
@@ -184,7 +266,9 @@ public actor AnalysisPipeline {
         try? await cache.upsertAsync(CachedAnalysis(assetID: info.id, modificationDate: info.modificationDate,
                                          dHash: hash, featurePrint: fp, sha256: nil))
         try? await cache.upsertQualityAsync(assetID: info.id, modificationDate: info.modificationDate, q)
-        return (AnalyzedAsset(info: info, dHash: hash, featurePrint: fp), q)
+        let embedding = wantsEmbedding ? try await embed(image) : cachedEmbedding
+        return Fingerprint(asset: AnalyzedAsset(info: info, dHash: hash, featurePrint: fp), quality: q,
+                           embedding: embedding)
     }
 
     /// nil when the original cannot be read; that asset simply has no checksum.

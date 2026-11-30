@@ -5,6 +5,7 @@ import CleanUpFeature
 import HalcyonStore
 import LibraryKit
 import LibraryKitTesting
+@_spi(Testing) import PreferenceKit
 import Recommender
 import TestSupport
 
@@ -14,6 +15,34 @@ private final class Box<T>: @unchecked Sendable {
     init(_ v: T) { value = v }
     func mutate(_ f: (inout T) -> Void) { lock.lock(); f(&value); lock.unlock() }
     var get: T { lock.lock(); defer { lock.unlock() }; return value }
+}
+
+/// Mean RGB of the four quadrants, repeated to 512 values and L2-normalised. Counts calls.
+private final class FakeEmbedder: ImageEmbedder, @unchecked Sendable {
+    let identifier = "fake-embedder@1"
+    let dimension = 512
+    private let lock = NSLock()
+    private var count = 0
+    var calls: Int { lock.lock(); defer { lock.unlock() }; return count }
+
+    func embed(_ image: CGImage) throws -> [Float] {
+        lock.lock(); count += 1; lock.unlock()
+        let n = 8
+        var px = [UInt8](repeating: 0, count: n * n * 4)
+        let ctx = CGContext(data: &px, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                            space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: n, height: n))
+        var means = [Float](repeating: 0, count: 12)
+        for y in 0..<n { for x in 0..<n {
+            let q = (y / (n / 2)) * 2 + (x / (n / 2))
+            for c in 0..<3 { means[q * 3 + c] += Float(px[(y * n + x) * 4 + c]) / 255 / Float(n * n / 4) }
+        } }
+        var v = (0..<512).map { means[$0 % 12] }
+        let norm = max(v.reduce(0) { $0 + $1 * $1 }.squareRoot(), 1e-6)
+        v = v.map { $0 / norm }
+        return v
+    }
 }
 
 final class AnalysisPipelineTests: XCTestCase {
@@ -242,5 +271,108 @@ final class AnalysisPipelineTests: XCTestCase {
         XCTAssertEqual(fp.last, AnalysisProgress(processed: 3, total: 3, phase: .fingerprinting))
         XCTAssertTrue(all.contains { $0.phase == .checksumming })
         XCTAssertEqual(all.last?.phase, .grouping)
+    }
+
+    // MARK: - Embeddings and learned scoring
+
+    private func embeddingPipeline(_ lib: FakePhotoLibrary, cache: AnalysisCache, embedder: FakeEmbedder) -> AnalysisPipeline {
+        AnalysisPipeline(library: lib, cache: cache, worker: VisionWorker(embedder: embedder), maxConcurrency: 2)
+    }
+
+    private func snapshot(pRemove: Float?, pair: Float? = nil, qualified: Bool = false,
+                          protected: Set<String> = []) -> PreferenceSnapshot {
+        PreferenceSnapshot(
+            single: pRemove.map { SingleModel(fixedProbability: $0) },
+            pair: pair.map { PairModel(fixedProbability: $0) },
+            status: PreferenceStatus(trainKeep: 20, trainRemove: 20, deliberatePairs: 0,
+                                     suggestionsActive: pRemove != nil, qualified: qualified,
+                                     pairActive: pair != nil, heldOutPrecision: nil),
+            protectedKeeps: protected, generation: 7)
+    }
+
+    func test_embeddings_cachedAndReused() async throws {
+        let lib = FakePhotoLibrary(assets: [info("a", size: 1), info("b", offset: 1, size: 2)],
+                                   thumbnails: ["a": FixtureImages.gradient(), "b": FixtureImages.checkerboard()])
+        let cache = try AnalysisCache(path: ":memory:")
+        let embedder = FakeEmbedder()
+        let p = embeddingPipeline(lib, cache: cache, embedder: embedder)
+        let r1 = try await p.run(range: range, allowNetworkPreviews: true) { _ in }
+        XCTAssertEqual(embedder.calls, 2)
+        XCTAssertEqual(r1.embeddings.count, 2)
+        XCTAssertEqual(r1.features["a"]?.count, 526)
+        let r2 = try await p.run(range: range, allowNetworkPreviews: true) { _ in }
+        XCTAssertEqual(embedder.calls, 2)
+        XCTAssertEqual(r2.embeddings.count, 2)
+        let requests = await lib.thumbnailRequests
+        XCTAssertEqual(requests, ["a": 1, "b": 1])
+    }
+
+    func test_cachedWithoutEmbedding_readsPreviewOnce() async throws {
+        let photo = FixtureImages.noisePattern(seed: 1)
+        let cache = try AnalysisCache(path: ":memory:")
+        // Analysis and quality cached by an earlier run with no embedder.
+        let lib = FakePhotoLibrary(assets: [info("a", size: 1)], thumbnails: ["a": photo])
+        _ = try await pipeline(lib, cache: cache).run(range: range, allowNetworkPreviews: true) { _ in }
+        let before = await lib.thumbnailRequests
+        XCTAssertEqual(before, ["a": 1])
+        let embedder = FakeEmbedder()
+        let r = try await embeddingPipeline(lib, cache: cache, embedder: embedder)
+            .run(range: range, allowNetworkPreviews: true) { _ in }
+        let after = await lib.thumbnailRequests
+        XCTAssertEqual(after, ["a": 2])
+        XCTAssertEqual(embedder.calls, 1)
+        XCTAssertNotNil(r.embeddings["a"])
+        // Cached analysis without quality and without embedding: still a single preview read.
+        let cache2 = try AnalysisCache(path: ":memory:")
+        let (fp, hash, _) = try await VisionWorker().analyse(photo)
+        try cache2.upsert(CachedAnalysis(assetID: "a", modificationDate: t0, dHash: hash, featurePrint: fp, sha256: nil))
+        let lib2 = FakePhotoLibrary(assets: [info("a", size: 1)], thumbnails: ["a": photo])
+        let embedder2 = FakeEmbedder()
+        let r2 = try await embeddingPipeline(lib2, cache: cache2, embedder: embedder2)
+            .run(range: range, allowNetworkPreviews: true) { _ in }
+        let reads = await lib2.thumbnailRequests
+        XCTAssertEqual(reads, ["a": 1])
+        XCTAssertNotNil(r2.quality["a"])
+        XCTAssertNotNil(r2.embeddings["a"])
+    }
+
+    func test_noEmbedder_resultMatchesM2() async throws {
+        let photo = FixtureImages.noisePattern(seed: 1)
+        let assets = [info("a", offset: 0, size: 1000), info("b", offset: 1, size: 800), info("c", offset: 2, size: 5)]
+        let thumbs = ["a": photo, "b": FixtureImages.jpegRoundTrip(photo, quality: 0.5), "c": FixtureImages.solid(gray: 0)]
+        let base = try await pipeline(FakePhotoLibrary(assets: assets, thumbnails: thumbs))
+            .run(range: range, allowNetworkPreviews: true) { _ in }
+        let withSnap = try await pipeline(FakePhotoLibrary(assets: assets, thumbnails: thumbs))
+            .run(range: range, allowNetworkPreviews: true, preference: snapshot(pRemove: 0.95, pair: 0.9, qualified: true)) { _ in }
+        XCTAssertTrue(withSnap.embeddings.isEmpty)
+        XCTAssertTrue(withSnap.features.isEmpty)
+        XCTAssertEqual(withSnap.preferenceGeneration, 7)
+        XCTAssertNil(base.preferenceGeneration)
+        func key(_ r: AnalysisResult) -> [String] {
+            r.suggestions.map { "\($0.id)|\($0.keeperID ?? "-")|\($0.reason)|\($0.startsTicked)|\($0.kind)" }
+        }
+        XCTAssertEqual(key(withSnap), key(base))
+        XCTAssertFalse(base.suggestions.isEmpty)
+    }
+
+    func test_learnedSuggestion_appearsForUngroupedPhoto() async throws {
+        let lib = FakePhotoLibrary(assets: [info("a", size: 1)], thumbnails: ["a": FixtureImages.gradient()])
+        let embedder = FakeEmbedder()
+        let r = try await embeddingPipeline(lib, cache: try AnalysisCache(path: ":memory:"), embedder: embedder)
+            .run(range: range, allowNetworkPreviews: true, preference: snapshot(pRemove: 0.95)) { _ in }
+        let learned = r.suggestions.filter { $0.kind == .learned }
+        XCTAssertEqual(learned.map(\.id), ["a"])
+        XCTAssertEqual(learned.first?.startsTicked, false)  // not qualified
+        // No snapshot: no learned suggestion.
+        let none = try await embeddingPipeline(lib, cache: try AnalysisCache(path: ":memory:"), embedder: embedder)
+            .run(range: range, allowNetworkPreviews: true) { _ in }
+        XCTAssertTrue(none.suggestions.filter { $0.kind == .learned }.isEmpty)
+    }
+
+    func test_protectedKeep_notSuggested() async throws {
+        let lib = FakePhotoLibrary(assets: [info("a", size: 1)], thumbnails: ["a": FixtureImages.gradient()])
+        let r = try await embeddingPipeline(lib, cache: try AnalysisCache(path: ":memory:"), embedder: FakeEmbedder())
+            .run(range: range, allowNetworkPreviews: true, preference: snapshot(pRemove: 0.95, protected: ["a"])) { _ in }
+        XCTAssertTrue(r.suggestions.filter { $0.kind == .learned }.isEmpty)
     }
 }
