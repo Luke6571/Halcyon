@@ -45,6 +45,35 @@ enum Schema {
                 t.column("createdAt", .double)
             }
         }
+        m.registerMigration("v4") { db in
+            try db.create(table: "embedding") { t in
+                t.primaryKey("assetID", .text)
+                t.column("modificationDate", .double)
+                t.column("embedderID", .text).notNull()
+                t.column("vector", .blob).notNull()
+                t.column("createdAt", .double).notNull()
+            }
+            try db.create(table: "labelFeatures") { t in
+                t.column("labelID", .integer).primaryKey().references("labels", onDelete: .cascade)
+                t.column("featureVersion", .integer).notNull()
+                t.column("vector", .blob).notNull()
+            }
+            try db.create(table: "pairLabels") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("winnerID", .text).notNull()
+                t.column("loserID", .text).notNull()
+                t.column("source", .text).notNull()
+                t.column("createdAt", .double).notNull()
+                t.column("featureVersion", .integer).notNull()
+                t.column("winnerVector", .blob).notNull()
+                t.column("loserVector", .blob).notNull()
+                t.uniqueKey(["winnerID", "loserID"])
+            }
+            try db.create(table: "marked") { t in
+                t.primaryKey("assetID", .text)
+                t.column("createdAt", .double).notNull()
+            }
+        }
         return m
     }
 }

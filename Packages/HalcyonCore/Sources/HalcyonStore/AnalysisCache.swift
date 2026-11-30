@@ -16,9 +16,13 @@ public struct CachedAnalysis: Sendable, Hashable {
 
 public final class AnalysisCache: Sendable {
     let dbQueue: DatabaseQueue
+    /// Yields (newest-only buffered, never blocks) after every label, pair or mark write or delete.
+    public let labelsDidChange: AsyncStream<Void>
+    let changeContinuation: AsyncStream<Void>.Continuation
 
     /// `":memory:"` opens an in-memory database; otherwise the parent directory is created if needed.
     public init(path: String) throws {
+        (labelsDidChange, changeContinuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         if path == ":memory:" {
             dbQueue = try DatabaseQueue()
         } else {
@@ -155,6 +159,7 @@ public final class AnalysisCache: Sendable {
                                arguments: [id, source, now])
             }
         }
+        changeContinuation.yield()
     }
 
     public func labels() throws -> [(assetID: String, label: String, source: String)] {
