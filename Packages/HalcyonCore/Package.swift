@@ -11,6 +11,7 @@ let package = Package(
         .library(name: "HalcyonStore", targets: ["HalcyonStore"]),
         .library(name: "Recommender", targets: ["Recommender"]),
         .library(name: "CleanUpFeature", targets: ["CleanUpFeature"]),
+        .library(name: "PreferenceKit", targets: ["PreferenceKit"]),
     ],
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift", from: "7.0.0"),
@@ -24,6 +25,7 @@ let package = Package(
             .product(name: "GRDB", package: "GRDB.swift"),
         ]),
         .target(name: "Recommender", dependencies: ["AnalysisKit", "LibraryKit"]),
+        .target(name: "PreferenceKit", dependencies: ["AnalysisKit", "LibraryKit", "HalcyonStore"]),
         .target(name: "CleanUpFeature", dependencies: [
             "LibraryKit", "AnalysisKit", "HalcyonStore", "Recommender",
         ]),
@@ -37,6 +39,9 @@ let package = Package(
         .testTarget(name: "CleanUpFeatureTests", dependencies: [
             "CleanUpFeature", "LibraryKitTesting", "TestSupport",
             "LibraryKit", "AnalysisKit", "HalcyonStore", "Recommender",
+        ]),
+        .testTarget(name: "PreferenceKitTests", dependencies: [
+            "PreferenceKit", "AnalysisKit", "LibraryKit", "HalcyonStore",
         ]),
         .testTarget(name: "RecommenderTests", dependencies: ["Recommender", "AnalysisKit", "LibraryKit"]),
     ]
