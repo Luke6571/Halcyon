@@ -160,6 +160,15 @@ extension AnalysisCache {
         changeContinuation.yield()
     }
 
+    /// Removes one pair label (used by Train's undo).
+    public func deletePair(winnerID: String, loserID: String, source: String) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "DELETE FROM pairLabels WHERE winnerID = ? AND loserID = ? AND source = ?",
+                           arguments: [winnerID, loserID, source])
+        }
+        changeContinuation.yield()
+    }
+
     public func trainingPairsAsync() async throws -> [PairSample] {
         try await dbQueue.read { db in
             try Row.fetchAll(db, sql: "SELECT * FROM pairLabels ORDER BY id").compactMap { row -> PairSample? in
