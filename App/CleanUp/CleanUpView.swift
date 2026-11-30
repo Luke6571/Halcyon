@@ -9,6 +9,7 @@ struct CleanUpView: View {
     @State private var selectedID: String?
     @State private var viewerID: String?
     @State private var confirmingReset = false
+    @FocusState private var gridFocused: Bool
 
     var body: some View {
         Group {
@@ -118,8 +119,8 @@ struct CleanUpView: View {
                             SuggestionCell(library: library, suggestion: s, keeper: model.keeper(for: s),
                                            ticked: model.ticked.contains(s.id), kept: model.tab == .kept,
                                            selected: selectedID == s.id,
-                                           onSelect: { selectedID = s.id },
-                                           onOpen: { selectedID = s.id; viewerID = s.id }) {
+                                           onSelect: { selectedID = s.id; gridFocused = true },
+                                           onOpen: { selectedID = s.id; gridFocused = true; viewerID = s.id }) {
                                 withAnimation(.snappy) {
                                     if model.tab == .kept { model.unkeep(s.id) } else { model.toggle(s.id) }
                                 }
@@ -132,7 +133,11 @@ struct CleanUpView: View {
                 }
             }
             .focusable()
+            .focused($gridFocused)
             .focusEffectDisabled()
+            .onAppear { gridFocused = true }
+            .onKeyPress(.leftArrow) { moveSelection(-1) }
+            .onKeyPress(.rightArrow) { moveSelection(1) }
             .onKeyPress(.space) {
                 guard let selectedID, currentItems.contains(where: { $0.id == selectedID }) else { return .ignored }
                 viewerID = selectedID
@@ -141,6 +146,13 @@ struct CleanUpView: View {
             Divider()
             bottomBar
         }
+    }
+
+    private func moveSelection(_ delta: Int) -> KeyPress.Result {
+        let items = currentItems
+        guard let i = items.firstIndex(where: { $0.id == selectedID }), items.indices.contains(i + delta) else { return .ignored }
+        selectedID = items[i + delta].id
+        return .handled
     }
 
     @ViewBuilder private var tabActions: some View {

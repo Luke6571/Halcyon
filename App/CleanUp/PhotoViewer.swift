@@ -109,10 +109,12 @@ private struct ViewerImage: View {
                 Image(systemName: "icloud").font(.largeTitle).foregroundStyle(.secondary)
             }
         }
-        .task(id: assetID) {
+        .task(id: "\(assetID)-\(allowNetwork)") {
             loading = true
             image = nil
-            image = (try? await library.thumbnail(for: assetID, maxPixel: 1600, allowNetwork: allowNetwork)) ?? nil
+            let loaded = (try? await library.thumbnail(for: assetID, maxPixel: 1600, allowNetwork: allowNetwork)) ?? nil
+            guard !Task.isCancelled else { return }
+            image = loaded
             loading = false
         }
     }
