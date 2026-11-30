@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import AnalysisKit
 import HalcyonStore
 import LibraryKit
 import Recommender
@@ -11,6 +12,22 @@ public struct SuggestionGroup: Identifiable, Equatable, Sendable {
 }
 
 public enum ResultsTab: Sendable, Equatable { case toDelete, maybe, kept }
+
+public enum ResultsFilter: Sendable, CaseIterable { case all, duplicates, screenshots, blurry, otherClutter }
+
+extension ResultsFilter {
+    func matches(_ s: Suggestion) -> Bool {
+        switch (self, s.kind) {
+        case (.all, _): return true
+        case (.duplicates, .exactDuplicate), (.duplicates, .nearDuplicate): return true
+        case (.screenshots, .clutter(.screenshot)): return true
+        case (.blurry, .clutter(.veryBlurry)), (.blurry, .clutter(.blurry)): return true
+        case (.otherClutter, .clutter(.dark)), (.otherClutter, .clutter(.accidental)),
+             (.otherClutter, .clutter(.utility)), (.otherClutter, .clutter(.lowQuality)): return true
+        default: return false
+        }
+    }
+}
 
 @MainActor @Observable
 public final class CleanUpModel {
@@ -24,6 +41,7 @@ public final class CleanUpModel {
     public private(set) var groups: [SuggestionGroup] = []
     public private(set) var ticked: Set<String> = []
     public var tab: ResultsTab = .toDelete
+    public var filter: ResultsFilter = .all
     /// Passed to the analysis pipeline; the app binds this to the "downloadPreviews" setting.
     public var allowNetworkPreviews = true
     public private(set) var errorMessage: String?
@@ -33,6 +51,7 @@ public final class CleanUpModel {
     public private(set) var analyzedCount = 0
 
     private var keepers: [String: AssetInfo] = [:]
+    private var qualityByID: [String: QualitySignals] = [:]
     /// In-memory copy of the store's kept list (id -> modification date when kept).
     private var keptMap: [String: Date?] = [:]
     /// Ids that started ticked and were then toggled off by the user (the only keep labels we record).
@@ -66,6 +85,23 @@ public final class CleanUpModel {
     public var maybeItems: [Suggestion] { groups.flatMap(\.suggestions).filter { !ticked.contains($0.id) && !isKept($0) } }
     /// Kept suggestions whose modification date still matches what was kept.
     public var keptItems: [Suggestion] { groups.flatMap(\.suggestions).filter { isKept($0) } }
+    private func items(_ tab: ResultsTab, _ filter: ResultsFilter) -> [Suggestion] {
+        let base: [Suggestion]
+        switch tab {
+        case .toDelete: base = toDeleteItems
+        case .maybe: base = maybeItems
+        case .kept: base = keptItems
+        }
+        return filter == .all ? base : base.filter(filter.matches)
+    }
+
+    public func count(_ tab: ResultsTab, _ filter: ResultsFilter) -> Int { items(tab, filter).count }
+
+    /// Current tab and filter, in group order.
+    public var visibleItems: [Suggestion] { items(tab, filter) }
+
+    public func quality(for assetID: String) -> QualitySignals? { qualityByID[assetID] }
+
     /// Number of kept photos in the store (for confirmation text); 0 if the store can't be read.
     public private(set) var keptTotalCount: Int = 0
     /// Reset is only offered when it will actually run: not while analysing or deleting.
@@ -106,8 +142,7 @@ public final class CleanUpModel {
         guard state == .results else { return }
         let items: [Suggestion]
         switch tab {
-        case .toDelete: items = toDeleteItems
-        case .maybe: items = maybeItems
+        case .toDelete, .maybe: items = self.items(tab, filter)
         case .kept: return
         }
         guard !items.isEmpty, markKept(items) else { return }
@@ -285,6 +320,7 @@ public final class CleanUpModel {
                 suggestions = []
                 ticked = []
                 keepers = [:]
+                qualityByID = [:]
                 regroup()
                 if case LibraryError.notAuthorized = error {
                     state = .needsAccess
@@ -309,6 +345,7 @@ public final class CleanUpModel {
         suggestions = []
         ticked = []
         keepers = [:]
+        qualityByID = [:]
         regroup()
         state = .idle
     }
@@ -326,8 +363,8 @@ public final class CleanUpModel {
     }
 
     public func deleteTicked() async {
-        guard state == .results, suggestions.contains(where: { ticked.contains($0.id) && !isKept($0) }) else { return }
-        let candidates = suggestions.filter { ticked.contains($0.id) && !isKept($0) }
+        guard state == .results, suggestions.contains(where: { ticked.contains($0.id) && !isKept($0) && filter.matches($0) }) else { return }
+        let candidates = suggestions.filter { ticked.contains($0.id) && !isKept($0) && filter.matches($0) }
         state = .deleting
 
         // Re-check against the live library: the analysis may be stale.
@@ -413,6 +450,8 @@ public final class CleanUpModel {
     private func apply(_ result: AnalysisResult) {
         suggestions = result.suggestions
         keepers = result.keepers
+        qualityByID = result.quality
+        filter = .all
         unavailableCount = result.unavailableCount
         analyzedCount = result.analyzedCount
         keptMap = (try? cache.keptModificationDates()) ?? [:]

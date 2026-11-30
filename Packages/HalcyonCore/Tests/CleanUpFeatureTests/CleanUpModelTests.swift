@@ -138,7 +138,8 @@ final class CleanUpModelTests: XCTestCase {
 
     /// Extra pair whose copy is in an album, so it starts as an untouched Maybe item.
     private func makeModelWithMaybe() throws -> (CleanUpModel, FakePhotoLibrary, AnalysisCache) {
-        let p3 = FixtureImages.noisePattern(seed: 3)
+        // Seed 4: the JPEG copy has no quality edge, so a3 stays the keeper (seed 3's aesthetics would flip it).
+        let p3 = FixtureImages.noisePattern(seed: 4)
         return try makeModel(
             extraAssets: [info("a3", offset: 2000, size: 900), info("c3", offset: 2001, size: 700, album: true)],
             extraThumbnails: ["a3": p3, "c3": FixtureImages.jpegRoundTrip(p3, quality: 0.8)])
@@ -332,6 +333,85 @@ final class CleanUpModelTests: XCTestCase {
     }
 
     // MARK: Keep all / Kept tab
+
+    private func clutter(_ id: String, _ kind: ClutterKind, ticked: Bool, offset: TimeInterval = 5000) -> Suggestion {
+        Suggestion(id: id, asset: info(id, offset: offset, size: 100), groupID: UUID(), keeperID: nil,
+                   reason: "x", startsTicked: ticked, kind: .clutter(kind))
+    }
+
+    private func dup(_ id: String, keeper: String, ticked: Bool = true) -> Suggestion {
+        Suggestion(id: id, asset: info(id, offset: 0, size: 100), groupID: UUID(), keeperID: keeper,
+                   reason: "x", startsTicked: ticked, kind: .exactDuplicate)
+    }
+
+    private func filterModel() throws -> (CleanUpModel, FakePhotoLibrary) {
+        let lib = FakePhotoLibrary(assets: [info("k", offset: 0, size: 1), info("d", offset: 0, size: 1),
+                                            info("c", offset: 5000, size: 1), info("bl", offset: 5001, size: 1),
+                                            info("sc", offset: 5002, size: 1)])
+        let cache = try AnalysisCache(path: ":memory:")
+        let m = CleanUpModel(library: lib, pipeline: AnalysisPipeline(library: lib, cache: cache, worker: VisionWorker()),
+                             cache: cache)
+        let keeper = info("k", offset: 0, size: 1)
+        m.applyForTesting(AnalysisResult(
+            suggestions: [dup("d", keeper: "k"), clutter("c", .dark, ticked: true), clutter("bl", .veryBlurry, ticked: false),
+                          clutter("sc", .screenshot, ticked: false)],
+            unavailableCount: 0, analyzedCount: 5, keepers: ["k": keeper],
+            quality: ["c": QualitySignals(sharpness: 0.1, meanLuma: 0, darkFraction: 1, brightFraction: 0)]))
+        return (m, lib)
+    }
+
+    func test_filter_counts() throws {
+        let (m, _) = try filterModel()
+        XCTAssertEqual(m.count(.toDelete, .all), 2)
+        XCTAssertEqual(m.count(.toDelete, .duplicates), 1)
+        XCTAssertEqual(m.count(.toDelete, .otherClutter), 1)
+        XCTAssertEqual(m.count(.maybe, .blurry), 1)
+        XCTAssertEqual(m.count(.maybe, .screenshots), 1)
+        XCTAssertEqual(m.count(.maybe, .all), 2)
+        XCTAssertEqual(m.count(.kept, .all), 0)
+        m.tab = .maybe
+        m.filter = .blurry
+        XCTAssertEqual(m.visibleItems.map(\.id), ["bl"])
+        m.filter = .all
+        XCTAssertEqual(Set(m.visibleItems.map(\.id)), ["bl", "sc"])
+        m.tab = .toDelete
+        XCTAssertEqual(m.toDeleteItems.count, 2)
+    }
+
+    func test_deleteWithFilter_onlyDeletesVisible() async throws {
+        let (m, lib) = try filterModel()
+        m.filter = .otherClutter
+        await m.deleteTicked()
+        let deleted = await lib.deleteRequests
+        XCTAssertEqual(deleted, [["c"]])
+        XCTAssertTrue(m.ticked.contains("d"))
+        // A filter with nothing ticked deletes nothing.
+        m.filter = .blurry
+        await m.deleteTicked()
+        let again = await lib.deleteRequests
+        XCTAssertEqual(again, [["c"]])
+    }
+
+    func test_keepAll_respectsFilter() throws {
+        let (m, _) = try filterModel()
+        m.filter = .duplicates
+        m.keepAll(.toDelete)
+        XCTAssertEqual(m.keptItems.map(\.id), ["d"])
+        XCTAssertEqual(m.toDeleteItems.map(\.id), ["c"])
+    }
+
+    func test_apply_resetsFilter() throws {
+        let (m, _) = try filterModel()
+        m.filter = .blurry
+        m.applyForTesting(AnalysisResult(suggestions: [], unavailableCount: 0, analyzedCount: 0))
+        XCTAssertEqual(m.filter, .all)
+    }
+
+    func test_quality_exposedForViewer() throws {
+        let (m, _) = try filterModel()
+        XCTAssertEqual(m.quality(for: "c")?.darkFraction, 1)
+        XCTAssertNil(m.quality(for: "d"))
+    }
 
     func test_keepAll_maybe_marksKept_andEmptiesTab() async throws {
         let (m, _, cache) = try makeModelWithMaybe()
@@ -582,7 +662,8 @@ final class CleanUpModelTests: XCTestCase {
     }
 
     func test_swap_exactDuplicatesStayTicked() async throws {
-        let p3 = FixtureImages.noisePattern(seed: 3)
+        // Seed 4: the JPEG copy has no quality edge, so a3 stays the keeper (seed 3's aesthetics would flip it).
+        let p3 = FixtureImages.noisePattern(seed: 4)
         let bytes = Data("same original".utf8)
         let (m, _, _) = try makeModel(
             extraAssets: [info("e1", offset: 5000, size: 500), info("e2", offset: 5001, size: 500), info("e3", offset: 5002, size: 500)],

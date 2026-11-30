@@ -30,6 +30,11 @@ final class AnalysisPipelineTests: XCTestCase {
                          worker: VisionWorker(), maxConcurrency: maxConcurrency)
     }
 
+    /// Noise fixtures measure as soft, so they also draw clutter suggestions; these tests look at duplicates only.
+    private func duplicates(_ r: AnalysisResult) -> [Suggestion] {
+        r.suggestions.filter { $0.keeperID != nil }
+    }
+
     func test_findsNearDuplicatePair_endToEnd() async throws {
         let photo = FixtureImages.noisePattern(seed: 1)
         let jpeg = FixtureImages.jpegRoundTrip(photo, quality: 0.5)
@@ -40,10 +45,13 @@ final class AnalysisPipelineTests: XCTestCase {
         let result = try await pipeline(lib).run(range: range, allowNetworkPreviews: true) { _ in }
         XCTAssertEqual(result.analyzedCount, 3)
         XCTAssertEqual(result.unavailableCount, 0)
-        XCTAssertEqual(result.suggestions.count, 1)
-        XCTAssertEqual(result.suggestions.first?.asset.id, "b")
-        XCTAssertEqual(result.suggestions.first?.keeperID, "a")
-        XCTAssertTrue(result.suggestions.first?.reason.hasPrefix("Near-duplicate") ?? false)
+        let dups = duplicates(result)
+        XCTAssertEqual(dups.count, 1)
+        XCTAssertEqual(dups.first?.asset.id, "b")
+        XCTAssertEqual(dups.first?.keeperID, "a")
+        XCTAssertTrue(dups.first?.reason.hasPrefix("Near-duplicate") ?? false)
+        // The checkerboard is in no group, and is not the keeper.
+        XCTAssertFalse(result.suggestions.contains { $0.id == "a" })
     }
 
     func test_networkOff_neverRequestsNetworkPreview() async throws {
@@ -73,9 +81,65 @@ final class AnalysisPipelineTests: XCTestCase {
             assets: [info("a", offset: 0, size: 1000), info("b", offset: 1, size: 800)],
             thumbnails: ["a": photo, "b": FixtureImages.jpegRoundTrip(photo, quality: 0.5)])
         let result = try await pipeline(lib).run(range: range, allowNetworkPreviews: true) { _ in }
-        XCTAssertEqual(result.suggestions.map(\.id), ["b"])
-        XCTAssertEqual(result.suggestions.first?.reason, "Similar to a photo you're keeping")
+        let dups = duplicates(result)
+        XCTAssertEqual(dups.map(\.id), ["b"])
+        XCTAssertTrue(dups.first?.reason.hasPrefix("Similar") ?? false, dups.first?.reason ?? "")
+        XCTAssertEqual(dups.first?.startsTicked, false)
+    }
+
+    func test_blackFrame_isTickedDarkClutter() async throws {
+        let lib = FakePhotoLibrary(assets: [info("a", size: 1)], thumbnails: ["a": FixtureImages.solid(gray: 0)])
+        let result = try await pipeline(lib).run(range: range, allowNetworkPreviews: true) { _ in }
+        XCTAssertEqual(result.suggestions.map(\.id), ["a"])
+        XCTAssertEqual(result.suggestions.first?.kind, .clutter(.dark))
+        XCTAssertEqual(result.suggestions.first?.startsTicked, true)
+        XCTAssertNil(result.suggestions.first?.keeperID)
+        XCTAssertNotNil(result.quality["a"])
+        XCTAssertTrue(result.keepers.isEmpty)
+    }
+
+    func test_screenshot_isMaybeScreenshot() async throws {
+        let shot = AssetInfo(id: "s", creationDate: t0, modificationDate: t0, mediaType: .image,
+                             pixelWidth: 512, pixelHeight: 512, fileSize: 1, isFavorite: false, isScreenshot: true,
+                             isInUserAlbum: false, hasAdjustments: false)
+        let lib = FakePhotoLibrary(assets: [shot], thumbnails: ["s": FixtureImages.noisePattern(seed: 5)])
+        let result = try await pipeline(lib).run(range: range, allowNetworkPreviews: true) { _ in }
+        XCTAssertEqual(result.suggestions.first?.kind, .clutter(.screenshot))
         XCTAssertEqual(result.suggestions.first?.startsTicked, false)
+    }
+
+    func test_cachedAnalysisWithoutQuality_rereadsPreviewOnce() async throws {
+        let photo = FixtureImages.noisePattern(seed: 1)
+        let (fp, hash, _) = try await VisionWorker().analyse(photo)
+        let cache = try AnalysisCache(path: ":memory:")
+        let row = CachedAnalysis(assetID: "a", modificationDate: t0, dHash: hash, featurePrint: fp, sha256: nil)
+        try cache.upsert(row)
+        let lib = FakePhotoLibrary(assets: [info("a", size: 1)], thumbnails: ["a": photo])
+        let p = try pipeline(lib, cache: cache)
+        let r1 = try await p.run(range: range, allowNetworkPreviews: true) { _ in }
+        XCTAssertEqual(r1.analyzedCount, 1)
+        XCTAssertEqual(r1.unavailableCount, 0)
+        XCTAssertNotNil(r1.quality["a"])
+        let r2 = try await p.run(range: range, allowNetworkPreviews: true) { _ in }
+        XCTAssertNotNil(r2.quality["a"])
+        let requests = await lib.thumbnailRequests
+        XCTAssertEqual(requests, ["a": 1])
+        let after = try cache.fetch(assetID: "a", modificationDate: t0)
+        XCTAssertEqual(after?.dHash, hash)
+        XCTAssertEqual(after?.featurePrint, fp)
+    }
+
+    func test_cachedAnalysisWithoutQuality_unreadablePreview_stillAnalysed() async throws {
+        let photo = FixtureImages.noisePattern(seed: 1)
+        let (fp, hash, _) = try await VisionWorker().analyse(photo)
+        let cache = try AnalysisCache(path: ":memory:")
+        try cache.upsert(CachedAnalysis(assetID: "a", modificationDate: t0, dHash: hash, featurePrint: fp, sha256: nil))
+        let lib = FakePhotoLibrary(assets: [info("a", size: 1)], networkOnlyThumbnails: ["a": photo])
+        let result = try await pipeline(lib, cache: cache).run(range: range, allowNetworkPreviews: false) { _ in }
+        XCTAssertEqual(result.analyzedCount, 1)
+        XCTAssertEqual(result.unavailableCount, 0)
+        XCTAssertNil(result.quality["a"])
+        XCTAssertTrue(result.suggestions.isEmpty)
     }
 
     func test_secondRun_usesCache_noThumbnailRequests() async throws {
@@ -91,7 +155,7 @@ final class AnalysisPipelineTests: XCTestCase {
         let second = await lib.thumbnailRequests
         XCTAssertEqual(second, first)
         XCTAssertEqual(result.analyzedCount, 2)
-        XCTAssertEqual(result.suggestions.count, 1)
+        XCTAssertEqual(duplicates(result).count, 1)
     }
 
     func test_missingThumbnail_countsUnavailable() async throws {
@@ -100,7 +164,7 @@ final class AnalysisPipelineTests: XCTestCase {
         let result = try await pipeline(lib).run(range: range, allowNetworkPreviews: true) { _ in }
         XCTAssertEqual(result.unavailableCount, 1)
         XCTAssertEqual(result.analyzedCount, 1)
-        XCTAssertTrue(result.suggestions.isEmpty)
+        XCTAssertTrue(duplicates(result).isEmpty)
     }
 
     func test_originalsOnlyFetchedForExactCandidates() async throws {
@@ -114,8 +178,9 @@ final class AnalysisPipelineTests: XCTestCase {
         let result = try await pipeline(lib).run(range: range, allowNetworkPreviews: true) { _ in }
         let originals = await lib.originalRequests
         XCTAssertEqual(originals, ["x1": 1, "x2": 1])
-        XCTAssertEqual(result.suggestions.count, 1)
-        XCTAssertEqual(result.suggestions.first?.reason, "Exact duplicate of a photo you're keeping")
+        let dups = duplicates(result)
+        XCTAssertEqual(dups.count, 1)
+        XCTAssertEqual(dups.first?.reason, "Exact duplicate of a photo you're keeping")
     }
 
     func test_cancellation_throwsCancellationError() async throws {

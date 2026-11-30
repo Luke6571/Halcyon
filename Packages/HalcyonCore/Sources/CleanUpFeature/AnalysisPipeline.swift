@@ -24,8 +24,12 @@ public struct AnalysisResult: Sendable {
     public let analyzedCount: Int
     /// keeperID -> AssetInfo, for every keeper referenced by `suggestions`.
     public let keepers: [String: AssetInfo]
+    /// assetID -> quality signals, for every analysed asset whose signals are known.
+    public let quality: [String: QualitySignals]
 
-    public init(suggestions: [Suggestion], unavailableCount: Int, analyzedCount: Int, keepers: [String: AssetInfo] = [:]) {
+    public init(suggestions: [Suggestion], unavailableCount: Int, analyzedCount: Int,
+                keepers: [String: AssetInfo] = [:], quality: [String: QualitySignals] = [:]) {
+        self.quality = quality
         self.keepers = keepers
         self.suggestions = suggestions
         self.unavailableCount = unavailableCount
@@ -82,14 +86,16 @@ public actor AnalysisPipeline {
         // 1. Fingerprint (cache first), bounded concurrency.
         let library = self.library, cache = self.cache, worker = self.worker
         var processed = 0
-        let outcomes: [AnalyzedAsset?] = try await Self.boundedMap(assets, limit: maxConcurrency, work: { info in
+        let outcomes: [(asset: AnalyzedAsset, quality: QualitySignals?)?] = try await Self.boundedMap(assets, limit: maxConcurrency, work: { info in
             try await Self.fingerprint(info, library: library, cache: cache, worker: worker,
                                        allowNetwork: allowNetworkPreviews)
         }, each: {
             processed += 1
             onProgress(AnalysisProgress(processed: processed, total: assets.count, phase: .fingerprinting))
         })
-        var analyzed = outcomes.compactMap { $0 }
+        var analyzed = outcomes.compactMap { $0?.asset }
+        var qualityByID: [String: QualitySignals] = [:]
+        for o in outcomes { if let o, let q = o.quality { qualityByID[o.asset.info.id] = q } }
         let unavailable = assets.count - analyzed.count
 
         // 2. Checksum exact-duplicate candidates only.
@@ -115,38 +121,61 @@ public actor AnalysisPipeline {
         onProgress(AnalysisProgress(processed: 0, total: 1, phase: .grouping))
         let groups = DuplicateGrouper.group(analyzed)
         let analyzedByID = Dictionary(analyzed.map { ($0.info.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let suggestions = Recommender.suggestions(for: groups) { keeperID, memberID in
-            guard let k = analyzedByID[keeperID], let m = analyzedByID[memberID] else { return nil }
-            return k.similarity(to: m)
-        }
+        let duplicateSuggestions = Recommender.suggestions(
+            for: groups, quality: { qualityByID[$0] },
+            similarity: { keeperID, memberID in
+                guard let k = analyzedByID[keeperID], let m = analyzedByID[memberID] else { return nil }
+                return k.similarity(to: m)
+            })
+        // Every member of every group (keepers included) is excluded: duplicates win over clutter.
+        let grouped = Set(groups.flatMap(\.members).map(\.id))
+        let clutter = ClutterClassifier.suggestions(for: analyzed.map(\.info), quality: { qualityByID[$0] },
+                                                    excluding: grouped)
+        let suggestions = duplicateSuggestions + clutter
         let byID = Dictionary(groups.flatMap(\.members).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var keepers: [String: AssetInfo] = [:]
-        for s in suggestions { if let k = s.keeperID { keepers[k] = byID[k] } }
+        for s in duplicateSuggestions { if let k = s.keeperID { keepers[k] = byID[k] } }
         return AnalysisResult(suggestions: suggestions, unavailableCount: unavailable,
-                              analyzedCount: analyzed.count, keepers: keepers)
+                              analyzedCount: analyzed.count, keepers: keepers, quality: qualityByID)
     }
 
     /// nil = unavailable (skipped). Only cancellation is rethrown.
     private static func fingerprint(
         _ info: AssetInfo, library: any PhotoLibrary, cache: AnalysisCache, worker: VisionWorker,
         allowNetwork: Bool
-    ) async throws -> AnalyzedAsset? {
+    ) async throws -> (asset: AnalyzedAsset, quality: QualitySignals?)? {
+        func preview() async throws -> CGImage? {
+            do {
+                return try await library.thumbnail(for: info.id, maxPixel: thumbnailMaxPixel,
+                                                   allowNetwork: allowNetwork)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                return nil
+            }
+        }
         if let hit = try? await cache.fetchAsync(assetID: info.id, modificationDate: info.modificationDate) {
-            return AnalyzedAsset(info: info, dHash: hit.dHash, featurePrint: hit.featurePrint, sha256: hit.sha256)
+            let asset = AnalyzedAsset(info: info, dHash: hit.dHash, featurePrint: hit.featurePrint, sha256: hit.sha256)
+            if let q = try? await cache.fetchQualityAsync(assetID: info.id, modificationDate: info.modificationDate) {
+                return (asset, q)
+            }
+            // Analysed before quality signals existed: re-read the preview for them only.
+            guard let image = try await preview() else { return (asset, nil) }
+            let q: QualitySignals
+            do {
+                q = try await worker.quality(image)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                return (asset, nil)
+            }
+            try? await cache.upsertQualityAsync(assetID: info.id, modificationDate: info.modificationDate, q)
+            return (asset, q)
         }
-        let image: CGImage?
+        guard let image = try await preview() else { return nil }
+        let fp: FeaturePrint, hash: UInt64, q: QualitySignals
         do {
-            image = try await library.thumbnail(for: info.id, maxPixel: thumbnailMaxPixel,
-                                                allowNetwork: allowNetwork)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            return nil
-        }
-        guard let image else { return nil }
-        let fp: FeaturePrint, hash: UInt64
-        do {
-            (fp, hash, _) = try await worker.analyse(image)
+            (fp, hash, q) = try await worker.analyse(image)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -154,7 +183,8 @@ public actor AnalysisPipeline {
         }
         try? await cache.upsertAsync(CachedAnalysis(assetID: info.id, modificationDate: info.modificationDate,
                                          dHash: hash, featurePrint: fp, sha256: nil))
-        return AnalyzedAsset(info: info, dHash: hash, featurePrint: fp)
+        try? await cache.upsertQualityAsync(assetID: info.id, modificationDate: info.modificationDate, q)
+        return (AnalyzedAsset(info: info, dHash: hash, featurePrint: fp), q)
     }
 
     /// nil when the original cannot be read; that asset simply has no checksum.
