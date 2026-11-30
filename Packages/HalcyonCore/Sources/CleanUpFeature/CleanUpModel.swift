@@ -151,6 +151,81 @@ public final class CleanUpModel {
 
     public func keeper(for s: Suggestion) -> AssetInfo? { keepers[s.keeperID] }
 
+    /// True when the asset is a ticked, non-kept suggestion (it will go when the user presses Delete).
+    public func isQueuedForDeletion(_ assetID: String) -> Bool {
+        guard ticked.contains(assetID), let s = suggestions.first(where: { $0.id == assetID }) else { return false }
+        return !isKept(s)
+    }
+
+    /// The suggestion and its keeper, if both actions may proceed; sets a notice when the keeper is a favourite.
+    private func pairForKeeperChange(_ id: String) -> (Suggestion, AssetInfo)? {
+        guard state == .results, let s = suggestions.first(where: { $0.id == id }),
+              let keeper = keepers[s.keeperID] else { return nil }
+        guard !keeper.isFavorite else {
+            noticeMessage = "The other copy is a favourite, so Halcyon won't delete it. Unfavourite it in Photos first."
+            return nil
+        }
+        return (s, keeper)
+    }
+
+    /// Queues the photo and the copy being kept. Nothing is deleted until `deleteTicked()`.
+    @discardableResult
+    public func deleteBoth(_ id: String) -> Bool {
+        guard let (s, keeper) = pairForKeeperChange(id) else { return false }
+        if let existing = suggestions.first(where: { $0.id == keeper.id }) {
+            guard move(existing.id, to: .toDelete) else { return false }
+        } else {
+            if keptMap[keeper.id] != nil, !unmarkKept([keeper.id]) { return false }
+            suggestions.append(Suggestion(
+                id: keeper.id, asset: keeper, groupID: s.groupID, keeperID: s.id,
+                reason: "You chose to delete both copies", startsTicked: true,
+                isExactDuplicate: s.isExactDuplicate))
+            keepers[s.id] = s.asset
+            ticked.insert(keeper.id)
+        }
+        guard move(id, to: .toDelete) else { regroup(); return false }
+        regroup()
+        return true
+    }
+
+    /// Keeps the photo and queues the copy that was being kept instead.
+    @discardableResult
+    public func swapKeeper(_ id: String) -> Bool {
+        guard let (s, keeper) = pairForKeeperChange(id) else { return false }
+        if !isKept(s) {
+            guard markKept([s]) else { return false }
+        }
+        ticked.remove(s.id)
+        userRemoved.remove(s.id)
+        try? cache.recordKeep(assetIDs: [s.id], source: "viewer-swap")
+        keepers[s.id] = s.asset
+
+        // Re-point the rest of the group at the new keeper. Near-duplicates were only compared
+        // with the old keeper, so they go to Maybe; exact copies are identical and keep their tick.
+        suggestions = suggestions.map { other in
+            guard other.id != s.id, other.id != keeper.id, other.keeperID == keeper.id else { return other }
+            if !other.isExactDuplicate {
+                ticked.remove(other.id)
+                userRemoved.remove(other.id)
+            }
+            return Suggestion(id: other.id, asset: other.asset, groupID: other.groupID, keeperID: s.id,
+                              reason: other.reason, startsTicked: other.startsTicked,
+                              isExactDuplicate: other.isExactDuplicate)
+        }
+        if keptMap[keeper.id] != nil { _ = unmarkKept([keeper.id]) }
+        let queued = Suggestion(id: keeper.id, asset: keeper, groupID: s.groupID, keeperID: s.id,
+                                reason: "You preferred the other copy", startsTicked: true,
+                                isExactDuplicate: s.isExactDuplicate)
+        if let i = suggestions.firstIndex(where: { $0.id == keeper.id }) {
+            suggestions[i] = queued
+        } else {
+            suggestions.append(queued)
+        }
+        ticked.insert(keeper.id)
+        regroup()
+        return true
+    }
+
     public func onAppear() async {
         var status = library.authorizationStatus()
         if status == .notDetermined { status = await library.requestAuthorization() }

@@ -5,6 +5,7 @@ import HalcyonStore
 import LibraryKit
 import LibraryKitTesting
 import TestSupport
+import Recommender
 
 @MainActor
 final class CleanUpModelTests: XCTestCase {
@@ -19,7 +20,8 @@ final class CleanUpModelTests: XCTestCase {
     /// Two near-duplicate pairs: (a1 keeper, b1) at t0 and (a2 keeper, b2) at t0+1000.
     private func makeModel(
         deleteBehavior: FakeDeleteBehavior = .succeed, authStatus: AuthStatus = .authorized,
-        extraAssets: [AssetInfo] = [], extraThumbnails: [String: CGImage] = [:]
+        extraAssets: [AssetInfo] = [], extraThumbnails: [String: CGImage] = [:],
+        originals: [String: Data] = [:]
     ) throws -> (CleanUpModel, FakePhotoLibrary, AnalysisCache) {
         let p1 = FixtureImages.noisePattern(seed: 1), p2 = FixtureImages.noisePattern(seed: 2)
         let lib = FakePhotoLibrary(
@@ -29,6 +31,7 @@ final class CleanUpModelTests: XCTestCase {
             thumbnails: ["a1": p1, "b1": FixtureImages.jpegRoundTrip(p1, quality: 0.8),
                          "a2": p2, "b2": FixtureImages.jpegRoundTrip(p2, quality: 0.8)]
                 .merging(extraThumbnails) { a, _ in a },
+            originals: originals,
             deleteBehavior: deleteBehavior, authStatus: authStatus)
         let cache = try AnalysisCache(path: ":memory:")
         let pipeline = AnalysisPipeline(library: lib, cache: cache, worker: VisionWorker())
@@ -503,5 +506,115 @@ final class CleanUpModelTests: XCTestCase {
         XCTAssertEqual(m.maybeItems.map(\.id), ["b1"])
         XCTAssertTrue(m.keptItems.isEmpty)
         XCTAssertEqual(m.keptTotalCount, 0)
+    }
+
+    // MARK: Delete both / swap
+
+    private static let notFavouriteNotice =
+        "The other copy is a favourite, so Halcyon won't delete it. Unfavourite it in Photos first."
+
+    /// Adds c1, a third near-duplicate of a1 (smaller file, so a1 stays the keeper).
+    private func makeTripleModel() throws -> (CleanUpModel, FakePhotoLibrary, AnalysisCache) {
+        let p1 = FixtureImages.noisePattern(seed: 1)
+        return try makeModel(extraAssets: [info("c1", offset: 2, size: 700)],
+                             extraThumbnails: ["c1": FixtureImages.jpegRoundTrip(p1, quality: 0.9)])
+    }
+
+    private func suggestion(_ m: CleanUpModel, _ id: String) -> Suggestion? { m.suggestions.first { $0.id == id } }
+
+    func test_deleteBoth_queuesPhotoAndKeeper() async throws {
+        let (m, _, _) = try makeModel()
+        await m.analyse()
+        let before = m.recoverableBytes
+        XCTAssertTrue(m.deleteBoth("b1"))
+        let ids = Set(m.toDeleteItems.map(\.id))
+        XCTAssertTrue(ids.isSuperset(of: ["a1", "b1"]))
+        let a1 = try XCTUnwrap(suggestion(m, "a1"))
+        XCTAssertEqual(a1.reason, "You chose to delete both copies")
+        XCTAssertEqual(a1.keeperID, "b1")
+        XCTAssertEqual(m.recoverableBytes, before + 1000)
+        XCTAssertTrue(m.isQueuedForDeletion("a1"))
+    }
+
+    func test_deleteBoth_thenDelete_deletesBoth() async throws {
+        let (m, lib, _) = try makeModel()
+        await m.analyse()
+        m.deleteBoth("b1")
+        if m.ticked.contains("b2") { m.toggle("b2") }
+        await m.deleteTicked()
+        let last = await lib.deleteRequests.last
+        XCTAssertEqual(Set(last ?? []), ["a1", "b1"])
+    }
+
+    func test_deleteBoth_twice_noDuplicateKeeper() async throws {
+        let (m, _, _) = try makeTripleModel()
+        await m.analyse()
+        XCTAssertEqual(suggestion(m, "c1")?.keeperID, "a1", "fixture: c1 must share a1's group")
+        m.deleteBoth("b1")
+        m.deleteBoth("c1")
+        XCTAssertEqual(m.suggestions.filter { $0.id == "a1" }.count, 1)
+        XCTAssertTrue(Set(m.toDeleteItems.map(\.id)).isSuperset(of: ["a1", "b1", "c1"]))
+    }
+
+    func test_swap_keepsPhotoAndQueuesKeeper() async throws {
+        let (m, lib, cache) = try makeModel()
+        await m.analyse()
+        XCTAssertTrue(m.swapKeeper("b1"))
+        XCTAssertTrue(m.keptItems.map(\.id).contains("b1"))
+        let a1 = try XCTUnwrap(m.toDeleteItems.first { $0.id == "a1" })
+        XCTAssertEqual(a1.reason, "You preferred the other copy")
+        XCTAssertEqual(a1.keeperID, "b1")
+        XCTAssertEqual(m.keeper(for: a1)?.id, "b1")
+        XCTAssertTrue(try cache.labels().contains { $0.assetID == "b1" && $0.label == "keep" && $0.source == "viewer-swap" })
+        if m.ticked.contains("b2") { m.toggle("b2") }
+        await m.deleteTicked()
+        let last = await lib.deleteRequests.last
+        XCTAssertEqual(Set(last ?? []), ["a1"])
+    }
+
+    func test_swap_repointsNearDuplicatesToMaybe() async throws {
+        let (m, _, _) = try makeTripleModel()
+        await m.analyse()
+        XCTAssertEqual(suggestion(m, "c1")?.keeperID, "a1", "fixture: c1 must share a1's group")
+        m.swapKeeper("b1")
+        XCTAssertEqual(suggestion(m, "c1")?.keeperID, "b1")
+        XCTAssertTrue(m.maybeItems.map(\.id).contains("c1"))
+    }
+
+    func test_swap_exactDuplicatesStayTicked() async throws {
+        let p3 = FixtureImages.noisePattern(seed: 3)
+        let bytes = Data("same original".utf8)
+        let (m, _, _) = try makeModel(
+            extraAssets: [info("e1", offset: 5000, size: 500), info("e2", offset: 5001, size: 500), info("e3", offset: 5002, size: 500)],
+            extraThumbnails: ["e1": p3, "e2": p3, "e3": p3],
+            originals: ["e1": bytes, "e2": bytes, "e3": bytes])
+        await m.analyse()
+        XCTAssertEqual(suggestion(m, "e3")?.keeperID, "e1", "fixture: e1 keeps an exact group")
+        XCTAssertEqual(suggestion(m, "e3")?.isExactDuplicate, true)
+        m.swapKeeper("e2")
+        XCTAssertEqual(suggestion(m, "e3")?.keeperID, "e2")
+        XCTAssertTrue(m.toDeleteItems.map(\.id).contains("e3"))
+        XCTAssertTrue(m.toDeleteItems.map(\.id).contains("e1"))
+    }
+
+    func test_favouriteKeeper_refused() async throws {
+        let p4 = FixtureImages.noisePattern(seed: 4)
+        let (m, _, _) = try makeModel(
+            extraAssets: [info("f1", offset: 8000, size: 900, fav: true), info("g1", offset: 8001, size: 900)],
+            extraThumbnails: ["f1": p4, "g1": FixtureImages.jpegRoundTrip(p4, quality: 0.8)])
+        await m.analyse()
+        XCTAssertEqual(suggestion(m, "g1")?.keeperID, "f1")
+        let before = m.suggestions
+        XCTAssertFalse(m.deleteBoth("g1"))
+        XCTAssertEqual(m.noticeMessage, Self.notFavouriteNotice)
+        XCTAssertFalse(m.swapKeeper("g1"))
+        XCTAssertEqual(m.suggestions, before)
+        XCTAssertFalse(m.isQueuedForDeletion("f1"))
+    }
+
+    func test_bothSwap_notInResults_noop() async throws {
+        let (m, _, _) = try makeModel()
+        XCTAssertFalse(m.deleteBoth("b1"))
+        XCTAssertFalse(m.swapKeeper("b1"))
     }
 }

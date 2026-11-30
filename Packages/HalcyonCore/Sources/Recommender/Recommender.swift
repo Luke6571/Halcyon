@@ -42,7 +42,8 @@ public enum Recommender {
             if member.isInUserAlbum { reason += " · in an album" }
             return Suggestion(
                 id: member.id, asset: member, groupID: group.id, keeperID: keeper.id,
-                reason: reason, startsTicked: autoTick && !member.isInUserAlbum)
+                reason: reason, startsTicked: autoTick && !member.isInUserAlbum,
+                isExactDuplicate: group.kind == .exact)
         }
     }
 

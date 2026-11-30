@@ -129,4 +129,12 @@ final class RecommenderTests: XCTestCase {
         XCTAssertEqual(s.map(\.id), ["b"])
         XCTAssertTrue(s[0].startsTicked)
     }
+
+    func test_isExactDuplicate_setPerGroupKind() {
+        let exact = DuplicateGroup(kind: .exact, members: [asset("a"), asset("b")])
+        let near = DuplicateGroup(kind: .near, members: [asset("c"), asset("d")])
+        let s = suggest([exact, near])
+        XCTAssertEqual(s.first { $0.id == "b" }?.isExactDuplicate, true)
+        XCTAssertEqual(s.first { $0.id == "d" }?.isExactDuplicate, false)
+    }
 }
