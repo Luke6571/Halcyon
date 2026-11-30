@@ -6,6 +6,7 @@ import LibraryKit
 import LibraryKitTesting
 import TestSupport
 import Recommender
+import PreferenceKit
 
 @MainActor
 final class CleanUpModelTests: XCTestCase {
@@ -763,5 +764,163 @@ final class CleanUpModelTests: XCTestCase {
         XCTAssertEqual(m.groups.map { $0.suggestions[0].id }, ["b2", "b1x", "b1"], "newest first")
         m.sortOrder = .oldestFirst
         XCTAssertEqual(m.groups.map { $0.suggestions[0].id }, ["b1", "b1x", "b2"])
+    }
+
+    // MARK: Preference labels
+
+    private func learnedSuggestion(_ id: String, ticked: Bool = true) -> Suggestion {
+        Suggestion(id: id, asset: info(id, offset: 6000, size: 100), groupID: UUID(), keeperID: nil,
+                   reason: "learned", startsTicked: ticked, kind: .learned)
+    }
+
+    private func features(_ ids: [String]) -> [String: [Float]] {
+        Dictionary(uniqueKeysWithValues: ids.enumerated().map { i, id in (id, preferenceVector(remove: i % 2 == 0, i)) })
+    }
+
+    /// clutter c (ticked), learned lr (ticked), duplicate d of k, duplicate x of y (to be paired via Delete both),
+    /// clutter u (ticked, to be unticked).
+    private func labelModel(deleteBehavior: FakeDeleteBehavior = .succeed, preferences: PreferenceService? = nil,
+                            features withFeatures: Bool = true)
+        throws -> (CleanUpModel, FakePhotoLibrary, AnalysisCache) {
+        let ids = ["k", "d", "y", "x", "c", "lr", "u"]
+        let lib = FakePhotoLibrary(assets: ids.map { info($0, offset: 0, size: 1) }, deleteBehavior: deleteBehavior)
+        let cache = try AnalysisCache(path: ":memory:")
+        let m = CleanUpModel(library: lib, pipeline: AnalysisPipeline(library: lib, cache: cache, worker: VisionWorker()),
+                             cache: cache, preferences: preferences)
+        m.applyForTesting(AnalysisResult(
+            suggestions: [dup("d", keeper: "k"), dup("x", keeper: "y"), clutter("c", .dark, ticked: true),
+                          learnedSuggestion("lr"), clutter("u", .screenshot, ticked: true)],
+            unavailableCount: 0, analyzedCount: ids.count,
+            keepers: ["k": info("k", offset: 0, size: 1), "y": info("y", offset: 0, size: 1)],
+            features: withFeatures ? features(ids) : [:]))
+        return (m, lib, cache)
+    }
+
+    func test_deleteTicked_writesExpectedLabels() async throws {
+        let (m, lib, cache) = try labelModel()
+        XCTAssertTrue(m.deleteBoth("x"))
+        m.toggle("u")
+        await m.deleteTicked()
+        let requests = await lib.deleteRequests
+        XCTAssertEqual(requests.map(Set.init), [["d", "x", "y", "c", "lr"]])
+
+        let singles = try await cache.trainingSinglesAsync()
+        let bySource = Dictionary(grouping: singles, by: \.source).mapValues { Set($0.map(\.assetID)) }
+        XCTAssertEqual(bySource["cleanup-delete"], ["c", "lr"])
+        XCTAssertEqual(bySource["delete-both"], ["x", "y"])
+        XCTAssertEqual(bySource["cleanup-untick"], ["u"])
+        XCTAssertTrue(singles.filter { $0.source != "cleanup-untick" }.allSatisfy(\.isRemove))
+        // Snapshots are stored as Float16.
+        let stored = try XCTUnwrap(singles.first { $0.assetID == "c" }?.features.values)
+        let expected = try XCTUnwrap(features(["k", "d", "y", "x", "c"])["c"])
+        XCTAssertEqual(stored.count, expected.count)
+        for (x, y) in zip(stored, expected) { XCTAssertEqual(x, y, accuracy: 1e-3) }
+
+        let pairs = try await cache.trainingPairsAsync()
+        XCTAssertEqual(pairs.map { "\($0.winnerID)>\($0.loserID)/\($0.source)" }, ["k>d/cleanup-delete"])
+
+        let latest = try await cache.latestLabelsAsync()
+        XCTAssertEqual(latest, ["c": true, "lr": true, "x": true, "y": true, "u": false],
+                       "deleted duplicates get a pair only, no single label")
+    }
+
+    func test_deleteTicked_withoutFeatures_writesLabelsWithoutSnapshots() async throws {
+        let (m, _, cache) = try labelModel(features: false)
+        m.toggle("u")
+        await m.deleteTicked()
+        let latest = try await cache.latestLabelsAsync()
+        XCTAssertEqual(latest, ["c": true, "lr": true, "u": false])
+        let singles = try await cache.trainingSinglesAsync()
+        XCTAssertTrue(singles.isEmpty)
+        let pairs = try await cache.trainingPairsAsync()
+        XCTAssertTrue(pairs.isEmpty)
+    }
+
+    func test_deleteCancelled_writesNoLabels() async throws {
+        let (m, lib, cache) = try labelModel(deleteBehavior: .cancel)
+        XCTAssertTrue(m.deleteBoth("x"))
+        m.toggle("u")
+        await m.deleteTicked()
+        let requests = await lib.deleteRequests
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertTrue(try cache.labels().isEmpty)
+        let pairs = try await cache.trainingPairsAsync()
+        XCTAssertTrue(pairs.isEmpty)
+    }
+
+    func test_keepAll_andUnkeep_labels() async throws {
+        let (m, _, cache) = try labelModel()
+        m.toggle("u")                      // u moves to Maybe
+        m.keepAll(.maybe)
+        XCTAssertEqual(m.keptItems.map(\.id), ["u"])
+        XCTAssertTrue(m.move("c", to: .kept))
+        var labels = try cache.labels()
+        XCTAssertEqual(Set(labels.map(\.assetID)), ["u", "c"])
+        XCTAssertTrue(labels.allSatisfy { $0.source == "cleanup-keepall" && $0.label == "keep" })
+        let singles = try await cache.trainingSinglesAsync()
+        XCTAssertEqual(Set(singles.map(\.assetID)), ["u", "c"], "keep labels carry snapshots")
+
+        m.unkeep("u")
+        labels = try cache.labels()
+        XCTAssertEqual(labels.map(\.assetID), ["c"])
+    }
+
+    func test_swap_writesPair() async throws {
+        let (m, _, cache) = try labelModel()
+        XCTAssertTrue(m.swapKeeper("d"))
+        let singles = try await cache.trainingSinglesAsync()
+        XCTAssertEqual(singles.map(\.assetID), ["d"])
+        XCTAssertEqual(singles.first?.source, "viewer-swap")
+        XCTAssertEqual(singles.first?.isRemove, false)
+        XCTAssertEqual(Set(try cache.labels().map(\.source)), ["viewer-swap"], "no cleanup-keepall for the swap")
+        let pairs = try await cache.trainingPairsAsync()
+        XCTAssertEqual(pairs.map { "\($0.winnerID)>\($0.loserID)/\($0.source)" }, ["d>k/viewer-swap"])
+    }
+
+    func test_filterLearned() throws {
+        let (m, _, _) = try labelModel()
+        XCTAssertEqual(m.count(.toDelete, .learned), 1)
+        XCTAssertEqual(m.count(.toDelete, .all), 5)
+        XCTAssertEqual(m.count(.toDelete, .duplicates), 2)
+        m.filter = .learned
+        XCTAssertEqual(m.visibleItems.map(\.id), ["lr"])
+    }
+
+    func test_learnedScore() async throws {
+        let cache = try AnalysisCache(path: ":memory:")
+        try recordTrainLabels(cache)
+        let service = PreferenceService(cache: cache)
+        await service.retrainNow()
+        let (m, _, _) = try labelModel(preferences: service)
+        // features(): even indices lean "remove"; "k" is index 0, "d" is index 1.
+        let remove = try XCTUnwrap(m.learnedScore(for: "k"))
+        let keep = try XCTUnwrap(m.learnedScore(for: "d"))
+        XCTAssertGreaterThan(remove, 0.5)
+        XCTAssertLessThan(keep, 0.5)
+        XCTAssertNil(m.learnedScore(for: "missing"))
+        let (plain, _, _) = try labelModel()
+        XCTAssertNil(plain.learnedScore(for: "k"))
+    }
+
+    func test_learnedSinceAnalysis_flag() async throws {
+        let (m, lib, cache) = try makeModel()
+        let service = PreferenceService(cache: cache)
+        await service.retrainNow()
+        let withPrefs = CleanUpModel(library: lib, pipeline: AnalysisPipeline(library: lib, cache: cache, worker: VisionWorker()),
+                                     cache: cache, preferences: service)
+        withPrefs.range = range
+        XCTAssertFalse(withPrefs.learnedSinceAnalysis)
+        await withPrefs.analyse()
+        XCTAssertEqual(withPrefs.state, .results)
+        XCTAssertFalse(withPrefs.learnedSinceAnalysis)
+        try cache.recordLabel(assetID: "z", isRemove: true, source: "train", features: nil)
+        await service.retrainNow()
+        XCTAssertTrue(withPrefs.learnedSinceAnalysis)
+        await withPrefs.analyse()
+        XCTAssertFalse(withPrefs.learnedSinceAnalysis)
+
+        // Without a preference service the note never shows.
+        await m.analyse()
+        XCTAssertFalse(m.learnedSinceAnalysis)
     }
 }

@@ -3,6 +3,7 @@ import Observation
 import AnalysisKit
 import HalcyonStore
 import LibraryKit
+import PreferenceKit
 import Recommender
 
 public struct SuggestionGroup: Identifiable, Equatable, Sendable {
@@ -13,13 +14,13 @@ public struct SuggestionGroup: Identifiable, Equatable, Sendable {
 
 public enum ResultsTab: Sendable, Equatable { case toDelete, maybe, kept }
 
-public enum ResultsFilter: Sendable, CaseIterable { case all, duplicates, screenshots, blurry, otherClutter }
+public enum ResultsFilter: Sendable, CaseIterable { case all, duplicates, screenshots, blurry, otherClutter, learned }
 
 extension ResultsFilter {
     func matches(_ s: Suggestion) -> Bool {
         switch (self, s.kind) {
         case (.all, _): return true
-        case (_, .learned): return false // only `.all` until learned suggestions get their own filter
+        case (.learned, .learned): return true
         case (.duplicates, .exactDuplicate), (.duplicates, .nearDuplicate): return true
         case (.screenshots, .clutter(.screenshot)): return true
         case (.blurry, .clutter(.veryBlurry)), (.blurry, .clutter(.blurry)): return true
@@ -66,11 +67,18 @@ public final class CleanUpModel {
     private let library: any PhotoLibrary
     private let pipeline: AnalysisPipeline
     private let cache: AnalysisCache
+    private let preferences: PreferenceService?
+    /// assetID -> preference feature vector from the last analysis (label snapshots and learned scores).
+    private var features: [String: [Float]] = [:]
+    /// Preference generation the last analysis used (nil when it ran without a snapshot).
+    private var analysedGeneration: Int?
 
-    public init(library: any PhotoLibrary, pipeline: AnalysisPipeline, cache: AnalysisCache) {
+    public init(library: any PhotoLibrary, pipeline: AnalysisPipeline, cache: AnalysisCache,
+                preferences: PreferenceService? = nil) {
         self.library = library
         self.pipeline = pipeline
         self.cache = cache
+        self.preferences = preferences
         self.keptTotalCount = (try? cache.keptCount()) ?? 0
         let end = Date()
         self.range = DateRange(start: Calendar.current.date(byAdding: .month, value: -12, to: end) ?? end, end: end)
@@ -103,6 +111,42 @@ public final class CleanUpModel {
 
     public func quality(for assetID: String) -> QualitySignals? { qualityByID[assetID] }
 
+    /// The current preference model's P(remove) for an analysed photo; nil without a model or features.
+    public func learnedScore(for assetID: String) -> Double? {
+        guard let f = features[assetID] else { return nil }
+        return preferences?.snapshot?.pRemove(f).map(Double.init)
+    }
+
+    /// True when Halcyon has learned from new answers since the last Analyse (the view shows a note).
+    public var learnedSinceAnalysis: Bool {
+        guard state == .results, let current = preferences?.snapshot?.generation else { return false }
+        return current != analysedGeneration
+    }
+
+    // MARK: Labels
+
+    private func featureSnapshot(_ assetID: String) -> FeatureSnapshot? {
+        features[assetID].map { FeatureSnapshot(version: PreferenceFeatures.version, values: $0) }
+    }
+
+    /// Label writes are best-effort: a failure must never block the user's action.
+    private func recordLabel(_ assetID: String, isRemove: Bool, source: String, features: FeatureSnapshot?) {
+        _ = try? cache.recordLabel(assetID: assetID, isRemove: isRemove, source: source, features: features)
+    }
+
+    private func recordPair(winner: String, loser: String, source: String,
+                            winnerFeatures: FeatureSnapshot?, loserFeatures: FeatureSnapshot?) {
+        // Pairs are only useful with both snapshots.
+        guard let w = winnerFeatures, let l = loserFeatures else { return }
+        try? cache.recordPair(winnerID: winner, loserID: loser, source: source, winner: w, loser: l)
+    }
+
+    private func recordKeepAll(_ items: [Suggestion]) {
+        for s in items {
+            recordLabel(s.id, isRemove: false, source: PreferenceSources.cleanupKeepAll, features: featureSnapshot(s.id))
+        }
+    }
+
     /// Number of kept photos in the store (for confirmation text); 0 if the store can't be read.
     public private(set) var keptTotalCount: Int = 0
     /// Reset is only offered when it will actually run: not while analysing or deleting.
@@ -130,7 +174,10 @@ public final class CleanUpModel {
     private func unmarkKept(_ ids: [String]) -> Bool {
         do {
             try cache.unmarkKept(assetIDs: ids)
-            for id in ids { keptMap.removeValue(forKey: id) }
+            for id in ids {
+                keptMap.removeValue(forKey: id)
+                try? cache.deleteLabels(assetID: id, source: PreferenceSources.cleanupKeepAll)
+            }
             refreshKeptTotal()
             return true
         } catch {
@@ -147,6 +194,7 @@ public final class CleanUpModel {
         case .kept: return
         }
         guard !items.isEmpty, markKept(items) else { return }
+        recordKeepAll(items)
         ticked.subtract(items.map(\.id))
     }
 
@@ -175,6 +223,7 @@ public final class CleanUpModel {
         switch tab {
         case .kept:
             guard !isKept(s), markKept([s]) else { return false }
+            recordKeepAll([s])
             ticked.remove(id)
         case .toDelete:
             if keptMap[id] != nil, !unmarkKept([id]) { return false }
@@ -242,7 +291,9 @@ public final class CleanUpModel {
         }
         ticked.remove(s.id)
         userRemoved.remove(s.id)
-        try? cache.recordKeep(assetIDs: [s.id], source: "viewer-swap")
+        recordLabel(s.id, isRemove: false, source: PreferenceSources.viewerSwap, features: featureSnapshot(s.id))
+        recordPair(winner: s.id, loser: keeper.id, source: PreferenceSources.viewerSwap,
+                   winnerFeatures: featureSnapshot(s.id), loserFeatures: featureSnapshot(keeper.id))
         keepers[s.id] = s.asset
 
         // Re-point the rest of the group at the new keeper. Near-duplicates were only compared
@@ -304,9 +355,11 @@ public final class CleanUpModel {
         }
         let pipeline = self.pipeline
         let allowNetworkPreviews = self.allowNetworkPreviews
+        let preference = preferences?.snapshot
         let run = Task { [self] in
             do {
-                let result = try await pipeline.run(range: normalised, allowNetworkPreviews: allowNetworkPreviews) { progress in
+                let result = try await pipeline.run(range: normalised, allowNetworkPreviews: allowNetworkPreviews,
+                                                    preference: preference) { progress in
                     Task { @MainActor in
                         guard self.runID == id, case .analysing = self.state else { return }
                         self.state = .analysing(progress)
@@ -322,6 +375,7 @@ public final class CleanUpModel {
                 ticked = []
                 keepers = [:]
                 qualityByID = [:]
+                features = [:]
                 regroup()
                 if case LibraryError.notAuthorized = error {
                     state = .needsAccess
@@ -347,6 +401,7 @@ public final class CleanUpModel {
         ticked = []
         keepers = [:]
         qualityByID = [:]
+        features = [:]
         regroup()
         state = .idle
     }
@@ -421,14 +476,23 @@ public final class CleanUpModel {
             return
         }
 
+        // Snapshots are taken now, while the photos still exist; labels are written only if the delete succeeds.
+        let snapshots = Dictionary(uniqueKeysWithValues: Set(safe + candidates.compactMap(\.keeperID) + userRemoved)
+            .compactMap { id in featureSnapshot(id).map { (id, $0) } })
+        let safeIDs = Set(safe)
+        let safeSuggestions = candidates.filter { safeIDs.contains($0.id) }
+
         do {
-            _ = try await library.delete(ids: safe)
+            let reported = try await library.delete(ids: safe)
             let removed = Set(safe)
+            recordDeleteLabels(safeSuggestions, deleted: reported.intersection(removed), snapshots: snapshots)
             suggestions.removeAll { removed.contains($0.id) }
             ticked.subtract(removed)
             // Only items the user deliberately removed from the delete list are labelled as keeps.
             let keptNow = suggestions.filter { userRemoved.contains($0.id) && !ticked.contains($0.id) && !skipped.contains($0.id) && !isKept($0) }
-            try? cache.recordKeep(assetIDs: keptNow.map(\.id), source: "cleanup-untick")
+            for s in keptNow {
+                recordLabel(s.id, isRemove: false, source: PreferenceSources.cleanupUntick, features: snapshots[s.id])
+            }
             if !keptNow.isEmpty { _ = markKept(keptNow) }
             regroup()
             state = .results
@@ -442,6 +506,33 @@ public final class CleanUpModel {
         }
     }
 
+    /// Labels for photos the library confirmed deleted: removes for clutter and learned items, a pair
+    /// (keeper beats copy) for deleted duplicates, and removes for both photos of a Delete both pair.
+    private func recordDeleteLabels(_ items: [Suggestion], deleted: Set<String>, snapshots: [String: FeatureSnapshot]) {
+        let gone = items.filter { deleted.contains($0.id) }
+        let pairedGone = Set(gone.map(\.id)).intersection(pairedForDeletion)
+        let keeperOf = Dictionary(gone.map { ($0.id, $0.keeperID) }, uniquingKeysWith: { a, _ in a })
+        for s in gone {
+            // Both photos of a Delete both pair went: each is a remove. (A stale pairing whose partner
+            // was not deleted falls through to the ordinary rules.)
+            let partnerGone = pairedGone.contains { other in
+                other != s.id && (other == s.keeperID || keeperOf[other] == .some(s.id))
+            }
+            if pairedGone.contains(s.id), partnerGone {
+                recordLabel(s.id, isRemove: true, source: PreferenceSources.deleteBoth, features: snapshots[s.id])
+                continue
+            }
+            switch s.kind {
+            case .clutter, .learned:
+                recordLabel(s.id, isRemove: true, source: PreferenceSources.cleanupDelete, features: snapshots[s.id])
+            case .exactDuplicate, .nearDuplicate:
+                guard let keeperID = s.keeperID, !deleted.contains(keeperID) else { continue }
+                recordPair(winner: keeperID, loser: s.id, source: PreferenceSources.cleanupDelete,
+                           winnerFeatures: snapshots[keeperID], loserFeatures: snapshots[s.id])
+            }
+        }
+    }
+
     public func clearNotice() { noticeMessage = nil }
 
     public func clearError() { errorMessage = nil }
@@ -452,6 +543,8 @@ public final class CleanUpModel {
         suggestions = result.suggestions
         keepers = result.keepers
         qualityByID = result.quality
+        features = result.features
+        analysedGeneration = result.preferenceGeneration
         filter = .all
         unavailableCount = result.unavailableCount
         analyzedCount = result.analyzedCount

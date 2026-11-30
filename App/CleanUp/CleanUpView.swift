@@ -92,6 +92,7 @@ struct CleanUpView: View {
         case .screenshots: "Screenshots"
         case .blurry: "Blurry"
         case .otherClutter: "Other clutter"
+        case .learned: "Learned"
         }
     }
 
