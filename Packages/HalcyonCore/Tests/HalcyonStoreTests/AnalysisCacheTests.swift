@@ -98,4 +98,64 @@ final class AnalysisCacheTests: XCTestCase {
         }
         XCTAssertNil(try cache.fetch(assetID: "a", modificationDate: a.modificationDate))
     }
+
+    // MARK: Kept list
+
+    func test_markKept_thenRead() throws {
+        let cache = try AnalysisCache(path: ":memory:")
+        try cache.markKept([])
+        XCTAssertEqual(try cache.keptCount(), 0)
+        try cache.markKept([("a", Date(timeIntervalSince1970: 5)), ("b", nil)])
+        let kept = try cache.keptModificationDates()
+        XCTAssertEqual(try cache.keptCount(), 2)
+        XCTAssertEqual(kept.count, 2)
+        XCTAssertEqual(kept["a"], .some(Date(timeIntervalSince1970: 5)))
+        XCTAssertEqual(kept["b"], .some(nil))
+        XCTAssertNil(kept["c"])
+    }
+
+    func test_markKept_upsertsNewModDate() throws {
+        let cache = try AnalysisCache(path: ":memory:")
+        try cache.markKept([("a", Date(timeIntervalSince1970: 5))])
+        try cache.markKept([("a", Date(timeIntervalSince1970: 9))])
+        XCTAssertEqual(try cache.keptCount(), 1)
+        XCTAssertEqual(try cache.keptModificationDates()["a"], .some(Date(timeIntervalSince1970: 9)))
+    }
+
+    func test_unmarkKept() throws {
+        let cache = try AnalysisCache(path: ":memory:")
+        try cache.markKept([("a", nil), ("b", nil), ("c", nil)])
+        try cache.unmarkKept(assetIDs: ["a", "c", "zzz"])
+        XCTAssertEqual(Set(try cache.keptModificationDates().keys), ["b"])
+    }
+
+    func test_resetKept_clearsAll() throws {
+        let cache = try AnalysisCache(path: ":memory:")
+        try cache.markKept([("a", nil), ("b", nil)])
+        try cache.resetKept()
+        XCTAssertEqual(try cache.keptCount(), 0)
+    }
+
+    func test_v1Database_migratesToV2() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("v1.sqlite").path
+        do {
+            let q = try DatabaseQueue(path: path)
+            try Schema.migrator().migrate(q, upTo: "v1")
+            try q.write { db in
+                try db.execute(sql: """
+                    INSERT INTO analysis (assetID, modificationDate, dHash, featurePrint, featurePrintElementCount, featurePrintRevision)
+                    VALUES ('old', 1000, 1, x'00', 0, \(FeaturePrinter.revision))
+                    """)
+            }
+        }
+        let cache = try AnalysisCache(path: path)
+        try cache.dbQueue.read { db in
+            XCTAssertTrue(try db.tableExists("kept"))
+            XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM analysis"), 1)
+        }
+        XCTAssertEqual(try cache.keptCount(), 0)
+    }
 }

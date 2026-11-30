@@ -21,6 +21,13 @@ enum Schema {
                 t.column("createdAt", .double).notNull()
             }
         }
+        m.registerMigration("v2") { db in
+            try db.create(table: "kept") { t in
+                t.primaryKey("assetID", .text)
+                t.column("modificationDate", .double)
+                t.column("createdAt", .double)
+            }
+        }
         return m
     }
 }

@@ -93,4 +93,45 @@ public final class AnalysisCache: Sendable {
                 .map { (assetID: $0["assetID"], label: $0["label"], source: $0["source"]) }
         }
     }
+
+    // MARK: Kept list
+
+    /// Upserts kept photos with their modification date at the time of keeping.
+    public func markKept(_ items: [(assetID: String, modificationDate: Date?)]) throws {
+        guard !items.isEmpty else { return }
+        let now = Date().timeIntervalSince1970
+        try dbQueue.write { db in
+            for item in items {
+                try db.execute(sql: "INSERT OR REPLACE INTO kept (assetID, modificationDate, createdAt) VALUES (?, ?, ?)",
+                               arguments: [item.assetID, item.modificationDate?.timeIntervalSince1970, now])
+            }
+        }
+    }
+
+    public func unmarkKept(assetIDs: [String]) throws {
+        try dbQueue.write { db in
+            for id in assetIDs {
+                try db.execute(sql: "DELETE FROM kept WHERE assetID = ?", arguments: [id])
+            }
+        }
+    }
+
+    public func keptModificationDates() throws -> [String: Date?] {
+        try dbQueue.read { db in
+            var result: [String: Date?] = [:]
+            for row in try Row.fetchAll(db, sql: "SELECT assetID, modificationDate FROM kept") {
+                let mod: Double? = row["modificationDate"]
+                result.updateValue(mod.map(Date.init(timeIntervalSince1970:)), forKey: row["assetID"])
+            }
+            return result
+        }
+    }
+
+    public func keptCount() throws -> Int {
+        try dbQueue.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM kept") ?? 0 }
+    }
+
+    public func resetKept() throws {
+        try dbQueue.write { db in try db.execute(sql: "DELETE FROM kept") }
+    }
 }
