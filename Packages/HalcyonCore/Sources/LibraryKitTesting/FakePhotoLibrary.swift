@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 import LibraryKit
 
-public enum FakeDeleteBehavior: Sendable { case succeed, cancel }
+public enum FakeDeleteBehavior: Sendable { case succeed, cancel, suspend }
 
 public actor FakePhotoLibrary: PhotoLibrary {
     private var store: [AssetInfo]
@@ -19,6 +19,9 @@ public actor FakePhotoLibrary: PhotoLibrary {
     public private(set) var originalRequests: [String: Int] = [:]
     /// The ids passed to each `delete(ids:)` call, in order.
     public private(set) var deleteRequests: [[String]] = []
+
+    private var deleteGateOpen = false
+    private var deleteWaiter: CheckedContinuation<Void, Never>?
 
     public init(
         assets: [AssetInfo] = [],
@@ -76,8 +79,18 @@ public actor FakePhotoLibrary: PhotoLibrary {
         return Data(SHA256.hash(data: data))
     }
 
+    /// Test hook: releases a `.suspend` delete (now or when it arrives).
+    public func releaseDelete() {
+        deleteGateOpen = true
+        deleteWaiter?.resume()
+        deleteWaiter = nil
+    }
+
     public func delete(ids: [String]) async throws -> Set<String> {
         deleteRequests.append(ids)
+        if deleteBehavior == .suspend, !deleteGateOpen {
+            await withCheckedContinuation { deleteWaiter = $0 }
+        }
         if deleteBehavior == .cancel { throw LibraryError.userCancelled }
         let present = Set(store.map(\.id))
         let deleted = Set(ids).intersection(present)

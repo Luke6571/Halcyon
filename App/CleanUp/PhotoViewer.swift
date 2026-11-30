@@ -68,7 +68,9 @@ struct PhotoViewer: View {
         guard let index, tab != model.tab else { return .handled }
         let id = items[index].id
         let next = items.indices.contains(index + 1) ? items[index + 1].id : nil
-        withAnimation(.snappy) { model.move(id, to: tab) }
+        var moved = false
+        withAnimation(.snappy) { moved = model.move(id, to: tab) }
+        guard moved else { return .handled }
         if let next { currentID = next } else { dismiss() }
         return .handled
     }

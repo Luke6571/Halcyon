@@ -162,7 +162,7 @@ struct CleanUpView: View {
                 .disabled(currentItems.isEmpty || model.state == .deleting)
         case .kept:
             Button("Reset kept photos…") { confirmingReset = true }
-                .disabled(model.keptTotalCount == 0)
+                .disabled(!model.canResetKept)
         }
     }
 

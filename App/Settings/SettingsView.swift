@@ -23,13 +23,14 @@ struct SettingsView: View {
             Section {
                 Toggle("Download previews from iCloud when needed", isOn: $downloadPreviews)
             } footer: {
-                Text("Previews are only downloaded to display photos. Nothing else leaves your Mac.")
+                Text("Small previews are downloaded through Photos when a photo isn't on this Mac. Nothing else leaves your Mac.")
             }
             Section {
                 Button("Reset kept photos…") { confirmingReset = true }
-                    .disabled(model.keptTotalCount == 0)
+                    .disabled(!model.canResetKept)
             } footer: {
-                Text("Photos you chose to keep won't be suggested again until you reset them.")
+                Text("Photos you chose to keep won't be suggested again until you reset them."
+                     + (model.state == .results || model.state == .idle ? "" : " Available when no analysis or deletion is running."))
             }
         }
         .formStyle(.grouped)

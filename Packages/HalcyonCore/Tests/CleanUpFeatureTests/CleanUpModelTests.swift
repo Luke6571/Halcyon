@@ -426,6 +426,48 @@ final class CleanUpModelTests: XCTestCase {
         XCTAssertEqual(m.keptTotalCount, 0)
     }
 
+    func test_keptTotalCount_updatesAfterKeepAllAndReset() async throws {
+        let (m, _, _) = try makeModel()
+        XCTAssertEqual(m.keptTotalCount, 0)
+        await m.analyse()
+        m.keepAll(.toDelete)
+        XCTAssertEqual(m.keptTotalCount, 2)
+        m.unkeep("b1")
+        XCTAssertEqual(m.keptTotalCount, 1)
+        m.move("b1", to: .kept)
+        XCTAssertEqual(m.keptTotalCount, 2)
+        XCTAssertTrue(m.canResetKept)
+        m.resetKept()
+        XCTAssertEqual(m.keptTotalCount, 0)
+        XCTAssertFalse(m.canResetKept)
+    }
+
+    func test_canResetKept_falseWhileAnalysing() async throws {
+        let (m, lib, _) = try makeModel(deleteBehavior: .suspend)
+        await m.analyse()
+        m.move("b1", to: .kept)
+        XCTAssertTrue(m.canResetKept)
+        let deletion = Task { await m.deleteTicked() }
+        var spins = 0
+        while m.state != .deleting, spins < 100_000 { await Task.yield(); spins += 1 }
+        XCTAssertEqual(m.state, .deleting)
+        XCTAssertFalse(m.canResetKept)
+        m.resetKept()
+        XCTAssertGreaterThan(m.keptTotalCount, 0)
+        await lib.releaseDelete()
+        await deletion.value
+        XCTAssertEqual(m.state, .results)
+    }
+
+    func test_move_returnsFalseWhenNotResults() async throws {
+        let (m, _, _) = try makeModel()
+        XCTAssertFalse(m.move("b1", to: .kept))
+        await m.analyse()
+        XCTAssertFalse(m.move("nope", to: .kept))
+        XCTAssertTrue(m.move("b1", to: .kept))
+        XCTAssertFalse(m.move("b1", to: .kept))
+    }
+
     func test_successfulDelete_marksUserRemovedKept() async throws {
         let (m, _, cache) = try makeModel()
         await m.analyse()

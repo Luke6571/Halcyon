@@ -49,6 +49,7 @@ public final class CleanUpModel {
         self.library = library
         self.pipeline = pipeline
         self.cache = cache
+        self.keptTotalCount = (try? cache.keptCount()) ?? 0
         let end = Date()
         self.range = DateRange(start: Calendar.current.date(byAdding: .month, value: -12, to: end) ?? end, end: end)
     }
@@ -64,7 +65,11 @@ public final class CleanUpModel {
     /// Kept suggestions whose modification date still matches what was kept.
     public var keptItems: [Suggestion] { groups.flatMap(\.suggestions).filter { isKept($0) } }
     /// Number of kept photos in the store (for confirmation text); 0 if the store can't be read.
-    public var keptTotalCount: Int { (try? cache.keptCount()) ?? 0 }
+    public private(set) var keptTotalCount: Int = 0
+    /// Reset is only offered when it will actually run: not while analysing or deleting.
+    public var canResetKept: Bool { (state == .results || state == .idle) && keptTotalCount > 0 }
+
+    private func refreshKeptTotal() { keptTotalCount = (try? cache.keptCount()) ?? 0 }
 
     private func isKept(_ s: Suggestion) -> Bool {
         guard let stored = keptMap[s.id] else { return false }
@@ -75,6 +80,7 @@ public final class CleanUpModel {
         do {
             try cache.markKept(items.map { (assetID: $0.id, modificationDate: $0.asset.modificationDate) })
             for s in items { keptMap[s.id] = .some(s.asset.modificationDate) }
+            refreshKeptTotal()
             return true
         } catch {
             errorMessage = "Couldn't save kept photos: \(error.localizedDescription)"
@@ -86,6 +92,7 @@ public final class CleanUpModel {
         do {
             try cache.unmarkKept(assetIDs: ids)
             for id in ids { keptMap.removeValue(forKey: id) }
+            refreshKeptTotal()
             return true
         } catch {
             errorMessage = "Couldn't update kept photos: \(error.localizedDescription)"
@@ -116,26 +123,30 @@ public final class CleanUpModel {
             let wasKept = keptItems.map(\.id)
             try cache.resetKept()
             keptMap = [:]
+            refreshKeptTotal()
             ticked.subtract(wasKept)
         } catch {
             errorMessage = "Couldn't reset kept photos: \(error.localizedDescription)"
         }
     }
 
-    public func move(_ id: String, to tab: ResultsTab) {
-        guard state == .results, let s = suggestions.first(where: { $0.id == id }) else { return }
+    /// Returns true only if the item actually changed tabs.
+    @discardableResult
+    public func move(_ id: String, to tab: ResultsTab) -> Bool {
+        guard state == .results, let s = suggestions.first(where: { $0.id == id }) else { return false }
         switch tab {
         case .kept:
-            guard !isKept(s), markKept([s]) else { return }
+            guard !isKept(s), markKept([s]) else { return false }
             ticked.remove(id)
         case .toDelete:
-            if keptMap[id] != nil, !unmarkKept([id]) { return }
+            if keptMap[id] != nil, !unmarkKept([id]) { return false }
             ticked.insert(id)
             userRemoved.remove(id)
         case .maybe:
-            if keptMap[id] != nil, !unmarkKept([id]) { return }
+            if keptMap[id] != nil, !unmarkKept([id]) { return false }
             if ticked.remove(id) != nil, s.startsTicked { userRemoved.insert(id) }
         }
+        return true
     }
 
     public func keeper(for s: Suggestion) -> AssetInfo? { keepers[s.keeperID] }
@@ -302,6 +313,7 @@ public final class CleanUpModel {
         unavailableCount = result.unavailableCount
         analyzedCount = result.analyzedCount
         keptMap = (try? cache.keptModificationDates()) ?? [:]
+        refreshKeptTotal()
         ticked = Set(result.suggestions.filter { $0.startsTicked && !isKept($0) }.map(\.id))
         userRemoved = []
         tab = .toDelete
