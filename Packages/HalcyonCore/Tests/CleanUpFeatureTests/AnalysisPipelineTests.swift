@@ -356,7 +356,7 @@ final class AnalysisPipelineTests: XCTestCase {
     }
 
     func test_learnedSuggestion_appearsForUngroupedPhoto() async throws {
-        let lib = FakePhotoLibrary(assets: [info("a", size: 1)], thumbnails: ["a": FixtureImages.gradient()])
+        let lib = FakePhotoLibrary(assets: [info("a", size: 1)], thumbnails: ["a": FixtureImages.checkerboard(cells: 16)])
         let embedder = FakeEmbedder()
         let r = try await embeddingPipeline(lib, cache: try AnalysisCache(path: ":memory:"), embedder: embedder)
             .run(range: range, allowNetworkPreviews: true, preference: snapshot(pRemove: 0.95)) { _ in }
@@ -370,9 +370,28 @@ final class AnalysisPipelineTests: XCTestCase {
     }
 
     func test_protectedKeep_notSuggested() async throws {
-        let lib = FakePhotoLibrary(assets: [info("a", size: 1)], thumbnails: ["a": FixtureImages.gradient()])
+        let lib = FakePhotoLibrary(assets: [info("a", size: 1)], thumbnails: ["a": FixtureImages.checkerboard(cells: 16)])
         let r = try await embeddingPipeline(lib, cache: try AnalysisCache(path: ":memory:"), embedder: FakeEmbedder())
             .run(range: range, allowNetworkPreviews: true, preference: snapshot(pRemove: 0.95, protected: ["a"])) { _ in }
         XCTAssertTrue(r.suggestions.filter { $0.kind == .learned }.isEmpty)
+    }
+
+    func test_pairPreference_reachesRecommender() async throws {
+        let photo = FixtureImages.noisePattern(seed: 1)
+        let jpeg = FixtureImages.jpegRoundTrip(photo, quality: 0.5)
+        func run(pair: Float?) async throws -> AnalysisResult {
+            let lib = FakePhotoLibrary(
+                assets: [info("a", offset: 0, size: 1000), info("b", offset: 1, size: 800)],
+                thumbnails: ["a": photo, "b": jpeg])
+            return try await embeddingPipeline(lib, cache: try AnalysisCache(path: ":memory:"), embedder: FakeEmbedder())
+                .run(range: range, allowNetworkPreviews: true, preference: snapshot(pRemove: nil, pair: pair)) { _ in }
+        }
+        // A fixed-probability pair model is asymmetric-blind, so check that the pair step decided (reason text).
+        let base = duplicates(try await run(pair: nil))
+        XCTAssertFalse(base.first?.reason.contains("you usually prefer") ?? true, base.first?.reason ?? "")
+        let learned = duplicates(try await run(pair: 1.0))
+        XCTAssertEqual(learned.count, 1)
+        XCTAssertTrue(learned.first?.reason.contains("you usually prefer shots like the kept one") ?? false,
+                      learned.first?.reason ?? "")
     }
 }
