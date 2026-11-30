@@ -10,7 +10,7 @@ public struct SuggestionGroup: Identifiable, Equatable, Sendable {
     public let suggestions: [Suggestion]
 }
 
-public enum ResultsTab: Sendable, Equatable { case toDelete, maybe }
+public enum ResultsTab: Sendable, Equatable { case toDelete, maybe, kept }
 
 @MainActor @Observable
 public final class CleanUpModel {
@@ -24,6 +24,8 @@ public final class CleanUpModel {
     public private(set) var groups: [SuggestionGroup] = []
     public private(set) var ticked: Set<String> = []
     public var tab: ResultsTab = .toDelete
+    /// Passed to the analysis pipeline; the app binds this to the "downloadPreviews" setting.
+    public var allowNetworkPreviews = true
     public private(set) var errorMessage: String?
     /// Informational, not an error (e.g. items skipped because they changed since the analysis).
     public private(set) var noticeMessage: String?
@@ -31,6 +33,8 @@ public final class CleanUpModel {
     public private(set) var analyzedCount = 0
 
     private var keepers: [String: AssetInfo] = [:]
+    /// In-memory copy of the store's kept list (id -> modification date when kept).
+    private var keptMap: [String: Date?] = [:]
     /// Ids that started ticked and were then toggled off by the user (the only keep labels we record).
     private var userRemoved: Set<String> = []
     private var task: Task<Void, Never>?
@@ -48,13 +52,87 @@ public final class CleanUpModel {
     }
 
     public var recoverableBytes: Int64 {
-        suggestions.filter { ticked.contains($0.id) }.reduce(0) { $0 + ($1.asset.fileSize ?? 0) }
+        suggestions.filter { ticked.contains($0.id) && !isKept($0) }.reduce(0) { $0 + ($1.asset.fileSize ?? 0) }
     }
 
     /// Ticked suggestions, ordered like `groups` flattened.
-    public var toDeleteItems: [Suggestion] { groups.flatMap(\.suggestions).filter { ticked.contains($0.id) } }
+    public var toDeleteItems: [Suggestion] { groups.flatMap(\.suggestions).filter { ticked.contains($0.id) && !isKept($0) } }
     /// Unticked suggestions, same ordering.
-    public var maybeItems: [Suggestion] { groups.flatMap(\.suggestions).filter { !ticked.contains($0.id) } }
+    public var maybeItems: [Suggestion] { groups.flatMap(\.suggestions).filter { !ticked.contains($0.id) && !isKept($0) } }
+    /// Kept suggestions whose modification date still matches what was kept.
+    public var keptItems: [Suggestion] { groups.flatMap(\.suggestions).filter { isKept($0) } }
+    /// Number of kept photos in the store (for confirmation text); 0 if the store can't be read.
+    public var keptTotalCount: Int { (try? cache.keptCount()) ?? 0 }
+
+    private func isKept(_ s: Suggestion) -> Bool {
+        guard let stored = keptMap[s.id] else { return false }
+        return stored == s.asset.modificationDate
+    }
+
+    private func markKept(_ items: [Suggestion]) -> Bool {
+        do {
+            try cache.markKept(items.map { (assetID: $0.id, modificationDate: $0.asset.modificationDate) })
+            for s in items { keptMap[s.id] = .some(s.asset.modificationDate) }
+            return true
+        } catch {
+            errorMessage = "Couldn't save kept photos: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    private func unmarkKept(_ ids: [String]) -> Bool {
+        do {
+            try cache.unmarkKept(assetIDs: ids)
+            for id in ids { keptMap.removeValue(forKey: id) }
+            return true
+        } catch {
+            errorMessage = "Couldn't update kept photos: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    public func keepAll(_ tab: ResultsTab) {
+        guard state == .results else { return }
+        let items: [Suggestion]
+        switch tab {
+        case .toDelete: items = toDeleteItems
+        case .maybe: items = maybeItems
+        case .kept: return
+        }
+        guard !items.isEmpty, markKept(items) else { return }
+        ticked.subtract(items.map(\.id))
+    }
+
+    public func unkeep(_ id: String) {
+        guard state == .results, let s = suggestions.first(where: { $0.id == id }), isKept(s) else { return }
+        _ = unmarkKept([id])
+    }
+
+    public func resetKept() {
+        guard state == .results || state == .idle else { return }
+        do {
+            try cache.resetKept()
+            keptMap = [:]
+        } catch {
+            errorMessage = "Couldn't reset kept photos: \(error.localizedDescription)"
+        }
+    }
+
+    public func move(_ id: String, to tab: ResultsTab) {
+        guard state == .results, let s = suggestions.first(where: { $0.id == id }) else { return }
+        switch tab {
+        case .kept:
+            guard !isKept(s), markKept([s]) else { return }
+            ticked.remove(id)
+        case .toDelete:
+            if keptMap[id] != nil, !unmarkKept([id]) { return }
+            ticked.insert(id)
+            userRemoved.remove(id)
+        case .maybe:
+            if keptMap[id] != nil, !unmarkKept([id]) { return }
+            if ticked.remove(id) != nil, s.startsTicked { userRemoved.insert(id) }
+        }
+    }
 
     public func keeper(for s: Suggestion) -> AssetInfo? { keepers[s.keeperID] }
 
@@ -84,9 +162,10 @@ public final class CleanUpModel {
         let end = cal.date(byAdding: .day, value: 1, to: endDay) ?? endDay
         let normalised = DateRange(start: start, end: max(start, end))
         let pipeline = self.pipeline
+        let allowNetworkPreviews = self.allowNetworkPreviews
         let run = Task { [self] in
             do {
-                let result = try await pipeline.run(range: normalised, allowNetworkPreviews: true) { progress in
+                let result = try await pipeline.run(range: normalised, allowNetworkPreviews: allowNetworkPreviews) { progress in
                     Task { @MainActor in
                         guard self.runID == id, case .analysing = self.state else { return }
                         self.state = .analysing(progress)
@@ -128,7 +207,7 @@ public final class CleanUpModel {
 
     public func toggle(_ id: String) {
         guard state == .results else { return }
-        guard let s = suggestions.first(where: { $0.id == id }) else { return }
+        guard let s = suggestions.first(where: { $0.id == id }), !isKept(s) else { return }
         if ticked.contains(id) {
             ticked.remove(id)
             if s.startsTicked { userRemoved.insert(id) }
@@ -139,8 +218,8 @@ public final class CleanUpModel {
     }
 
     public func deleteTicked() async {
-        guard state == .results, !ticked.isEmpty else { return }
-        let candidates = suggestions.filter { ticked.contains($0.id) }
+        guard state == .results, suggestions.contains(where: { ticked.contains($0.id) && !isKept($0) }) else { return }
+        let candidates = suggestions.filter { ticked.contains($0.id) && !isKept($0) }
         state = .deleting
 
         // Re-check against the live library: the analysis may be stale.
@@ -185,8 +264,9 @@ public final class CleanUpModel {
             suggestions.removeAll { removed.contains($0.id) }
             ticked.subtract(removed)
             // Only items the user deliberately removed from the delete list are labelled as keeps.
-            let kept = suggestions.map(\.id).filter { userRemoved.contains($0) && !ticked.contains($0) && !skipped.contains($0) }
-            try? cache.recordKeep(assetIDs: kept, source: "cleanup-untick")
+            let keptNow = suggestions.filter { userRemoved.contains($0.id) && !ticked.contains($0.id) && !skipped.contains($0.id) && !isKept($0) }
+            try? cache.recordKeep(assetIDs: keptNow.map(\.id), source: "cleanup-untick")
+            if !keptNow.isEmpty { _ = markKept(keptNow) }
             regroup()
             state = .results
         } catch LibraryError.userCancelled {
@@ -208,6 +288,7 @@ public final class CleanUpModel {
         keepers = result.keepers
         unavailableCount = result.unavailableCount
         analyzedCount = result.analyzedCount
+        keptMap = (try? cache.keptModificationDates()) ?? [:]
         ticked = Set(result.suggestions.filter(\.startsTicked).map(\.id))
         userRemoved = []
         tab = .toDelete

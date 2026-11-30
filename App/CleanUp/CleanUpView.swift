@@ -75,7 +75,12 @@ struct CleanUpView: View {
 
     // MARK: Results
 
-    private var currentItems: [Suggestion] { model.tab == .toDelete ? model.toDeleteItems : model.maybeItems }
+    private var currentItems: [Suggestion] { switch model.tab {
+        case .toDelete: model.toDeleteItems
+        case .maybe: model.maybeItems
+        case .kept: model.keptItems
+        }
+    }
 
     private var results: some View {
         VStack(spacing: 0) {

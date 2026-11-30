@@ -325,4 +325,111 @@ final class CleanUpModelTests: XCTestCase {
         let requested = await lib.thumbnailRequests
         XCTAssertEqual(Set(requested.keys), ["early", "late"])
     }
+
+    // MARK: Keep all / Kept tab
+
+    func test_keepAll_maybe_marksKept_andEmptiesTab() async throws {
+        let (m, _, cache) = try makeModelWithMaybe()
+        await m.analyse()
+        m.keepAll(.maybe)
+        XCTAssertTrue(m.maybeItems.isEmpty)
+        XCTAssertEqual(m.keptItems.map(\.id), ["c3"])
+        XCTAssertEqual(try cache.keptCount(), 1)
+        XCTAssertEqual(m.keptTotalCount, 1)
+        m.keepAll(.toDelete)
+        XCTAssertTrue(m.toDeleteItems.isEmpty)
+        XCTAssertTrue(m.ticked.isEmpty)
+        XCTAssertEqual(Set(m.keptItems.map(\.id)), ["b1", "b2", "c3"])
+        XCTAssertEqual(m.recoverableBytes, 0)
+    }
+
+    func test_keptPhoto_notSuggestedOnReanalysis() async throws {
+        let (m, _, _) = try makeModel()
+        await m.analyse()
+        m.keepAll(.toDelete)
+        await m.analyse()
+        XCTAssertTrue(m.toDeleteItems.isEmpty)
+        XCTAssertTrue(m.maybeItems.isEmpty)
+        XCTAssertEqual(Set(m.keptItems.map(\.id)), ["b1", "b2"])
+    }
+
+    func test_keptButEdited_reappears() async throws {
+        let (m, lib, _) = try makeModel()
+        await m.analyse()
+        m.keepAll(.toDelete)
+        var edited = info("b1", offset: 1, size: 800)
+        edited = AssetInfo(id: "b1", creationDate: edited.creationDate, modificationDate: t0.addingTimeInterval(500), mediaType: .image,
+                           pixelWidth: 512, pixelHeight: 512, fileSize: 800, isFavorite: false, isScreenshot: false, isInUserAlbum: false, hasAdjustments: false)
+        await lib.replace(edited)
+        await m.analyse()
+        XCTAssertEqual(m.keptItems.map(\.id), ["b2"])
+        XCTAssertTrue((m.toDeleteItems + m.maybeItems).contains { $0.id == "b1" })
+    }
+
+    func test_keptPhoto_canStillBeKeeper() async throws {
+        let (m, _, _) = try makeModel()
+        await m.analyse()
+        let b1 = try XCTUnwrap(m.suggestions.first { $0.id == "b1" })
+        XCTAssertEqual(m.keeper(for: b1)?.id, "a1")
+        m.move("b1", to: .kept)
+        XCTAssertEqual(m.keeper(for: b1)?.id, "a1")
+        XCTAssertEqual(m.groups.count, 2)
+    }
+
+    func test_unkeep_movesToMaybe() async throws {
+        let (m, _, cache) = try makeModel()
+        await m.analyse()
+        m.keepAll(.toDelete)
+        m.unkeep("b1")
+        XCTAssertEqual(m.maybeItems.map(\.id), ["b1"])
+        XCTAssertEqual(try cache.keptCount(), 1)
+    }
+
+    func test_resetKept_movesAllToMaybe() async throws {
+        let (m, _, cache) = try makeModel()
+        await m.analyse()
+        m.keepAll(.toDelete)
+        m.resetKept()
+        XCTAssertTrue(m.keptItems.isEmpty)
+        XCTAssertEqual(Set(m.maybeItems.map(\.id)), ["b1", "b2"])
+        XCTAssertEqual(try cache.keptCount(), 0)
+        XCTAssertEqual(m.keptTotalCount, 0)
+    }
+
+    func test_successfulDelete_marksUserRemovedKept() async throws {
+        let (m, _, cache) = try makeModel()
+        await m.analyse()
+        m.toggle("b2")
+        await m.deleteTicked()
+        XCTAssertEqual(try cache.keptModificationDates().keys.sorted(), ["b2"])
+        XCTAssertEqual(m.keptItems.map(\.id), ["b2"])
+    }
+
+    func test_keepAll_emptyTab_noop() async throws {
+        let (m, _, cache) = try makeModel()
+        await m.analyse()
+        m.keepAll(.maybe)
+        XCTAssertEqual(try cache.keptCount(), 0)
+        m.keepAll(.kept)
+        XCTAssertEqual(try cache.keptCount(), 0)
+        let (m2, _, cache2) = try makeModel()
+        m2.keepAll(.toDelete)  // state != .results
+        XCTAssertEqual(try cache2.keptCount(), 0)
+    }
+
+    func test_move_toEachTab() async throws {
+        let (m, _, _) = try makeModel()
+        await m.analyse()
+        m.move("b1", to: .kept)
+        XCTAssertEqual(m.keptItems.map(\.id), ["b1"])
+        XCTAssertFalse(m.ticked.contains("b1"))
+        m.move("b1", to: .toDelete)
+        XCTAssertTrue(m.toDeleteItems.contains { $0.id == "b1" })
+        XCTAssertTrue(m.keptItems.isEmpty)
+        m.move("b1", to: .kept)
+        m.move("b1", to: .maybe)
+        XCTAssertEqual(m.maybeItems.map(\.id), ["b1"])
+        XCTAssertTrue(m.keptItems.isEmpty)
+        XCTAssertEqual(m.keptTotalCount, 0)
+    }
 }
