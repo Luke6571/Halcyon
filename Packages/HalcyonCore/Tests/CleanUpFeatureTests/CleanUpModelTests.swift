@@ -367,13 +367,41 @@ final class CleanUpModelTests: XCTestCase {
     }
 
     func test_keptPhoto_canStillBeKeeper() async throws {
-        let (m, _, _) = try makeModel()
+        let (m, _, cache) = try makeModel()
+        try cache.markKept([(assetID: "a1", modificationDate: t0)])
         await m.analyse()
         let b1 = try XCTUnwrap(m.suggestions.first { $0.id == "b1" })
         XCTAssertEqual(m.keeper(for: b1)?.id, "a1")
-        m.move("b1", to: .kept)
-        XCTAssertEqual(m.keeper(for: b1)?.id, "a1")
-        XCTAssertEqual(m.groups.count, 2)
+        XCTAssertTrue(m.toDeleteItems.contains { $0.id == "b1" })
+    }
+
+    func test_keptItems_notTickedAfterReanalysis() async throws {
+        let (m, _, _) = try makeModel()
+        await m.analyse()
+        m.keepAll(.toDelete)
+        await m.analyse()
+        XCTAssertEqual(Set(m.keptItems.map(\.id)), ["b1", "b2"])
+        XCTAssertTrue(m.ticked.isEmpty)
+    }
+
+    func test_unkeep_afterReanalysis_movesToMaybe() async throws {
+        let (m, _, _) = try makeModel()
+        await m.analyse()
+        m.keepAll(.toDelete)
+        await m.analyse()
+        m.unkeep("b1")
+        XCTAssertEqual(m.maybeItems.map(\.id), ["b1"])
+        XCTAssertFalse(m.ticked.contains("b1"))
+    }
+
+    func test_resetKept_afterReanalysis_movesAllToMaybe() async throws {
+        let (m, _, _) = try makeModel()
+        await m.analyse()
+        m.keepAll(.toDelete)
+        await m.analyse()
+        m.resetKept()
+        XCTAssertEqual(Set(m.maybeItems.map(\.id)), ["b1", "b2"])
+        XCTAssertTrue(m.ticked.isEmpty)
     }
 
     func test_unkeep_movesToMaybe() async throws {

@@ -130,16 +130,16 @@ struct CleanUpView: View {
 
     private var bottomBar: some View {
         HStack {
-            Text("\(model.ticked.count) of \(model.suggestions.count) selected")
+            Text("\(model.toDeleteItems.count) of \(model.suggestions.count) selected")
                 .foregroundStyle(.secondary)
             Spacer()
             if model.state == .deleting { ProgressView().controlSize(.small) }
             Button(role: .destructive) { Task { await model.deleteTicked() } } label: {
-                Text("Delete \(model.ticked.count) \(model.ticked.count == 1 ? "item" : "items")")
+                Text("Delete \(model.toDeleteItems.count) \(model.toDeleteItems.count == 1 ? "item" : "items")")
             }
             .buttonStyle(.borderedProminent)
             .tint(.red)
-            .disabled(model.ticked.isEmpty || model.state == .deleting)
+            .disabled(model.toDeleteItems.isEmpty || model.state == .deleting)
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
         .background(.bar)

@@ -105,14 +105,16 @@ public final class CleanUpModel {
 
     public func unkeep(_ id: String) {
         guard state == .results, let s = suggestions.first(where: { $0.id == id }), isKept(s) else { return }
-        _ = unmarkKept([id])
+        if unmarkKept([id]) { ticked.remove(id) }
     }
 
     public func resetKept() {
         guard state == .results || state == .idle else { return }
         do {
+            let wasKept = keptItems.map(\.id)
             try cache.resetKept()
             keptMap = [:]
+            ticked.subtract(wasKept)
         } catch {
             errorMessage = "Couldn't reset kept photos: \(error.localizedDescription)"
         }
@@ -289,7 +291,7 @@ public final class CleanUpModel {
         unavailableCount = result.unavailableCount
         analyzedCount = result.analyzedCount
         keptMap = (try? cache.keptModificationDates()) ?? [:]
-        ticked = Set(result.suggestions.filter(\.startsTicked).map(\.id))
+        ticked = Set(result.suggestions.filter { $0.startsTicked && !isKept($0) }.map(\.id))
         userRemoved = []
         tab = .toDelete
         regroup()
