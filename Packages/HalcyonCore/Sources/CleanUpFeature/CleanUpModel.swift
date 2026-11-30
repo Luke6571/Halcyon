@@ -151,7 +151,7 @@ public final class CleanUpModel {
         return true
     }
 
-    public func keeper(for s: Suggestion) -> AssetInfo? { keepers[s.keeperID] }
+    public func keeper(for s: Suggestion) -> AssetInfo? { s.keeperID.flatMap { keepers[$0] } }
 
     /// True when the asset is a ticked, non-kept suggestion (it will go when the user presses Delete).
     public func isQueuedForDeletion(_ assetID: String) -> Bool {
@@ -162,7 +162,7 @@ public final class CleanUpModel {
     /// The suggestion and its keeper, if both actions may proceed; sets a notice when the keeper is a favourite.
     private func pairForKeeperChange(_ id: String) -> (Suggestion, AssetInfo)? {
         guard state == .results, let s = suggestions.first(where: { $0.id == id }),
-              let keeper = keepers[s.keeperID] else { return nil }
+              let keeperID = s.keeperID, let keeper = keepers[keeperID] else { return nil }
         guard !keeper.isFavorite else {
             noticeMessage = "The other copy is a favourite, so Halcyon won't delete it. Unfavourite it in Photos first."
             return nil
@@ -188,7 +188,7 @@ public final class CleanUpModel {
             suggestions.append(Suggestion(
                 id: keeper.id, asset: keeper, groupID: s.groupID, keeperID: s.id,
                 reason: "You chose to delete both copies", startsTicked: true,
-                isExactDuplicate: s.isExactDuplicate))
+                kind: s.kind))
             keepers[s.id] = s.asset
             ticked.insert(keeper.id)
         }
@@ -219,12 +219,12 @@ public final class CleanUpModel {
             }
             return Suggestion(id: other.id, asset: other.asset, groupID: other.groupID, keeperID: s.id,
                               reason: other.reason, startsTicked: other.startsTicked,
-                              isExactDuplicate: other.isExactDuplicate)
+                              kind: other.kind)
         }
         if keptMap[keeper.id] != nil { _ = unmarkKept([keeper.id]) }
         let queued = Suggestion(id: keeper.id, asset: keeper, groupID: s.groupID, keeperID: s.id,
                                 reason: "You preferred the other copy", startsTicked: true,
-                                isExactDuplicate: s.isExactDuplicate)
+                                kind: s.kind)
         if let i = suggestions.firstIndex(where: { $0.id == keeper.id }) {
             suggestions[i] = queued
         } else {
@@ -333,7 +333,7 @@ public final class CleanUpModel {
         // Re-check against the live library: the analysis may be stale.
         let current: [String: AssetInfo]
         do {
-            let lookup = Set(candidates.map(\.id)).union(candidates.map(\.keeperID))
+            let lookup = Set(candidates.map(\.id)).union(candidates.compactMap(\.keeperID))
             let fresh = try await library.assets(withIDs: Array(lookup))
             current = Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         } catch {
@@ -350,10 +350,16 @@ public final class CleanUpModel {
             let now = current[s.id]
             if now == nil || now?.isFavorite == true { noLongerSuggestible.insert(s.id) }
             // Never delete a photo together with its kept copy unless the user paired them with "Delete both".
-            let keeperAlsoGoing = candidateIDs.contains(s.keeperID)
-                && !(pairedForDeletion.contains(s.id) && pairedForDeletion.contains(s.keeperID))
+            // Keeper-less (clutter) suggestions skip the keeper checks.
+            var keeperAlsoGoing = false
+            var keeperOK = true
+            if let keeperID = s.keeperID {
+                keeperAlsoGoing = candidateIDs.contains(keeperID)
+                    && !(pairedForDeletion.contains(s.id) && pairedForDeletion.contains(keeperID))
+                keeperOK = current[keeperID] != nil
+            }
             if keeperAlsoGoing { pairConflicts += 1 }
-            if let now, !now.isFavorite, !(now.isInUserAlbum && !s.asset.isInUserAlbum), current[s.keeperID] != nil,
+            if let now, !now.isFavorite, !(now.isInUserAlbum && !s.asset.isInUserAlbum), keeperOK,
                !keeperAlsoGoing {
                 safe.append(s.id)
             } else {
@@ -402,6 +408,8 @@ public final class CleanUpModel {
 
     public func clearError() { errorMessage = nil }
 
+    @_spi(Testing) public func applyForTesting(_ result: AnalysisResult) { apply(result) }
+
     private func apply(_ result: AnalysisResult) {
         suggestions = result.suggestions
         keepers = result.keepers
@@ -426,11 +434,15 @@ public final class CleanUpModel {
         }
         let built = order.map { gid -> SuggestionGroup in
             let members = buckets[gid]!
-            return SuggestionGroup(id: gid, keeper: keepers[members[0].keeperID], suggestions: members)
+            return SuggestionGroup(id: gid, keeper: members[0].keeperID.flatMap { keepers[$0] }, suggestions: members)
         }
         let newest = sortOrder == .newestFirst
+        // Keeper-less (clutter) groups sort by their earliest member.
+        func sortDate(_ g: SuggestionGroup) -> Date? {
+            g.keeper?.creationDate ?? g.suggestions.compactMap(\.asset.creationDate).min()
+        }
         groups = built.sorted { a, b in
-            switch (a.keeper?.creationDate, b.keeper?.creationDate) {
+            switch (sortDate(a), sortDate(b)) {
             case let (x?, y?): return newest ? x > y : x < y
             case (_?, nil): return true
             default: return false

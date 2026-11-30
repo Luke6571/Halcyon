@@ -1,25 +1,36 @@
 import Foundation
 import LibraryKit
 
+public enum ClutterKind: String, Sendable, Hashable, CaseIterable {
+    case dark, accidental, veryBlurry, screenshot, utility, blurry, lowQuality
+}
+
+public enum SuggestionKind: Sendable, Hashable {
+    case exactDuplicate, nearDuplicate, clutter(ClutterKind)
+}
+
 public struct Suggestion: Sendable, Hashable, Identifiable {
     /// Asset id.
     public let id: String
     public let asset: AssetInfo
     public let groupID: UUID
-    public let keeperID: String
+    /// The copy being kept; nil for clutter suggestions, which have no kept copy.
+    public let keeperID: String?
     public let reason: String
     public let startsTicked: Bool
-    /// True when this is a byte-identical copy of its keeper (not just visually similar).
-    public let isExactDuplicate: Bool
+    public let kind: SuggestionKind
 
-    public init(id: String, asset: AssetInfo, groupID: UUID, keeperID: String, reason: String, startsTicked: Bool,
-                isExactDuplicate: Bool = false) {
+    /// True when this is a byte-identical copy of its keeper (not just visually similar).
+    public var isExactDuplicate: Bool { kind == .exactDuplicate }
+
+    public init(id: String, asset: AssetInfo, groupID: UUID, keeperID: String?, reason: String, startsTicked: Bool,
+                kind: SuggestionKind) {
         self.id = id
         self.asset = asset
         self.groupID = groupID
         self.keeperID = keeperID
         self.reason = reason
         self.startsTicked = startsTicked
-        self.isExactDuplicate = isExactDuplicate
+        self.kind = kind
     }
 }

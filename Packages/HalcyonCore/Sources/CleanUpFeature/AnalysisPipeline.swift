@@ -121,7 +121,7 @@ public actor AnalysisPipeline {
         }
         let byID = Dictionary(groups.flatMap(\.members).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var keepers: [String: AssetInfo] = [:]
-        for s in suggestions { keepers[s.keeperID] = byID[s.keeperID] }
+        for s in suggestions { if let k = s.keeperID { keepers[k] = byID[k] } }
         return AnalysisResult(suggestions: suggestions, unavailableCount: unavailable,
                               analyzedCount: analyzed.count, keepers: keepers)
     }

@@ -43,7 +43,7 @@ public enum Recommender {
             return Suggestion(
                 id: member.id, asset: member, groupID: group.id, keeperID: keeper.id,
                 reason: reason, startsTicked: autoTick && !member.isInUserAlbum,
-                isExactDuplicate: group.kind == .exact)
+                kind: group.kind == .exact ? .exactDuplicate : .nearDuplicate)
         }
     }
 

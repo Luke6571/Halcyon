@@ -1,6 +1,6 @@
 import XCTest
 import AnalysisKit
-import CleanUpFeature
+@_spi(Testing) import CleanUpFeature
 import HalcyonStore
 import LibraryKit
 import LibraryKitTesting
@@ -640,5 +640,47 @@ final class CleanUpModelTests: XCTestCase {
         let deleted = Set(await lib.deleteRequests.last ?? [])
         XCTAssertFalse(deleted.isSuperset(of: ["a1", "b1"]), "never delete both copies without Delete both")
         XCTAssertNotNil(m.noticeMessage)
+    }
+
+    // MARK: - Keeper-less (clutter) suggestions
+
+    private func clutter(_ id: String, group: UUID = UUID(), asset: AssetInfo) -> Suggestion {
+        Suggestion(id: id, asset: asset, groupID: group, keeperID: nil, reason: "Very dark",
+                   startsTicked: true, kind: .clutter(.dark))
+    }
+
+    func test_clutterSuggestion_deletesWithoutKeeper() async throws {
+        let (m, lib, _) = try makeModel()
+        let b2 = info("b2", offset: 1001, size: 1500)
+        m.applyForTesting(AnalysisResult(suggestions: [clutter("b2", asset: b2)], unavailableCount: 0, analyzedCount: 1))
+        XCTAssertNil(m.keeper(for: m.suggestions[0]))
+        XCTAssertEqual(m.ticked, ["b2"])
+        await m.deleteTicked()
+        let requests = await lib.deleteRequests
+        XCTAssertEqual(requests, [["b2"]])
+        XCTAssertNil(m.noticeMessage)
+    }
+
+    func test_clutterSuggestion_bothAndSwapRefused() throws {
+        let (m, _, _) = try makeModel()
+        let b2 = info("b2", offset: 1001, size: 1500)
+        m.applyForTesting(AnalysisResult(suggestions: [clutter("b2", asset: b2)], unavailableCount: 0, analyzedCount: 1))
+        XCTAssertFalse(m.deleteBoth("b2"))
+        XCTAssertFalse(m.swapKeeper("b2"))
+        XCTAssertNil(m.noticeMessage)
+    }
+
+    func test_groupsSortedWithoutKeeper() throws {
+        let (m, _, _) = try makeModel()
+        let early = info("b1", offset: 1, size: 800)
+        let late = info("b2", offset: 1001, size: 1500)
+        let dup = Suggestion(id: "b1x", asset: info("b1x", offset: 500, size: 1), groupID: UUID(), keeperID: "a1",
+                             reason: "r", startsTicked: true, kind: .nearDuplicate)
+        let keeperInfo = info("a1", offset: 500, size: 2)
+        let sugs = [clutter("b1", asset: early), dup, clutter("b2", asset: late)]
+        m.applyForTesting(AnalysisResult(suggestions: sugs, unavailableCount: 0, analyzedCount: 3, keepers: ["a1": keeperInfo]))
+        XCTAssertEqual(m.groups.map { $0.suggestions[0].id }, ["b2", "b1x", "b1"], "newest first")
+        m.sortOrder = .oldestFirst
+        XCTAssertEqual(m.groups.map { $0.suggestions[0].id }, ["b1", "b1x", "b2"])
     }
 }
