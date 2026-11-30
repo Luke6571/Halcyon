@@ -183,7 +183,8 @@ struct CleanUpView: View {
     private var header: some View {
         let size = ByteCountFormatter.string(fromByteCount: model.recoverableBytes, countStyle: .file)
         let unavailable = model.unavailableCount > 0 ? " · \(model.unavailableCount) unavailable offline" : ""
-        return Text("\(model.toDeleteItems.count) to delete · \(size) recoverable (estimate)\(unavailable)")
+        let shown = model.filter != .all ? " · \(model.count(.toDelete, model.filter)) shown" : ""
+        return Text("\(model.toDeleteItems.count) to delete · \(size) recoverable (estimate)\(shown)\(unavailable)")
             .font(.system(.title2, design: .rounded, weight: .semibold))
     }
 

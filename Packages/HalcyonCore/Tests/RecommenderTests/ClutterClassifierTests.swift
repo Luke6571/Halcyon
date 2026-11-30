@@ -10,9 +10,9 @@ final class ClutterClassifierTests: XCTestCase {
                   pixelWidth: 100, pixelHeight: 100, fileSize: 1,
                   isFavorite: fav, isScreenshot: shot, isInUserAlbum: album, hasAdjustments: false)
     }
-    private func q(sharp: Double = 0.01, luma: Double = 0.5, dark: Double = 0, aes: Double? = nil,
+    private func q(sharp: Double = 0.01, luma: Double = 0.5, dark: Double = 0, bright: Double = 0, aes: Double? = nil,
                    util: Bool? = nil, faces: Int = 0) -> QualitySignals {
-        QualitySignals(sharpness: sharp, meanLuma: luma, darkFraction: dark, brightFraction: 0,
+        QualitySignals(sharpness: sharp, meanLuma: luma, darkFraction: dark, brightFraction: bright,
                        aesthetics: aes, isUtility: util, faceCount: faces)
     }
     private func check(_ s: QualitySignals, _ kind: ClutterKind, _ reason: String, _ ticked: Bool,
@@ -24,8 +24,8 @@ final class ClutterClassifierTests: XCTestCase {
     }
 
     func test_dark() { check(q(luma: 0.02, dark: 0.95), .dark, "Almost completely black", true) }
-    func test_accidental() { check(q(luma: 0.1, aes: -0.8), .accidental, "Looks like an accidental shot", true) }
-    func test_veryBlurry() { check(q(sharp: 0.0001, aes: -0.1), .veryBlurry, "Very blurry", true) }
+    func test_accidental() { check(q(luma: 0.07, aes: -0.8), .accidental, "Looks like an accidental shot", true) }
+    func test_veryBlurry() { check(q(sharp: 0.0001, aes: -0.4), .veryBlurry, "Very blurry", true) }
     func test_screenshot() {
         let c = ClutterClassifier.classify(asset("a", shot: true), nil)
         XCTAssertEqual(c?.kind, .screenshot)
@@ -43,7 +43,7 @@ final class ClutterClassifierTests: XCTestCase {
         XCTAssertEqual(c?.startsTicked, false)
     }
     func test_utilityNeverTicked() {
-        let c = ClutterClassifier.classify(asset("a"), q(luma: 0.1, aes: -0.8, util: true))
+        let c = ClutterClassifier.classify(asset("a"), q(luma: 0.07, aes: -0.8, util: true))
         XCTAssertNotEqual(c?.kind, .accidental)
         XCTAssertEqual(c?.startsTicked, false)
     }
@@ -72,6 +72,35 @@ final class ClutterClassifierTests: XCTestCase {
         XCTAssertNotEqual(s[0].groupID, s[1].groupID)
         XCTAssertTrue(s.allSatisfy { $0.keeperID == nil })
         XCTAssertEqual(s[0].kind, .clutter(.screenshot))
+    }
+
+    // Tightened ticked rules (final review I2)
+    func test_smoothCleanPhoto_notTickedVeryBlurry() {
+        check(q(sharp: 0.0003, aes: -0.45), .blurry, "Blurry", false)
+    }
+    func test_veryBlurry_boundaries() {
+        check(q(sharp: 0.00019, aes: -0.31), .veryBlurry, "Very blurry", true)
+        check(q(sharp: 0.0002, aes: -0.31), .blurry, "Blurry", false)
+        check(q(sharp: 0.0001, aes: -0.3), .blurry, "Blurry", false)
+    }
+    func test_nilAesthetics_notTickedVeryBlurry() {
+        check(q(sharp: 0.0001, aes: nil), .blurry, "Blurry", false)
+    }
+    func test_nightPhoto_notAccidental() {
+        check(q(sharp: 0.001, luma: 0.107, aes: -0.56), .blurry, "Blurry", false)
+    }
+    func test_accidental_darkBoundary() {
+        check(q(luma: 0.079, aes: -0.6), .accidental, "Looks like an accidental shot", true)
+        check(q(luma: 0.08, aes: -0.6), .lowQuality, "Low quality", false)
+    }
+    func test_accidental_notUsingBlurrySharpness() {
+        // sharpness between veryBlurry and blurry thresholds, normal luma: not accidental.
+        check(q(sharp: 0.001, aes: -0.9), .blurry, "Blurry", false)
+    }
+    func test_fireworks_notDark() {
+        let c = ClutterClassifier.classify(asset("a"), q(luma: 0.03, dark: 0.95, bright: 0.01))
+        XCTAssertNil(c)  // bright spots on black are not "almost completely black"; continues down the list
+        check(q(luma: 0.03, dark: 0.95, bright: 0.001), .dark, "Almost completely black", true)
     }
 
     func test_precedence_darkBeatsAccidentalAndVeryBlurry() {

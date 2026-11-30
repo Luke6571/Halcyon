@@ -113,11 +113,31 @@ final class KeeperQualityTests: XCTestCase {
         XCTAssertEqual(reason(sig(dark: 0.2), sig()).keeper, "b")
     }
 
-    func test_aesthetics_decideAndReason() {
-        let r = reason(sig(aes: -0.2), sig(aes: 0.2))
-        XCTAssertEqual(r.keeper, "b")
-        XCTAssertEqual(r.reason, "Near-duplicate · lower quality than the kept shot")
-        XCTAssertEqual(reason(sig(aes: 0.1), sig(aes: 0.2)).keeper, "a")
+    func test_aesthetics_decideAndReason_notSameShot() {
+        // distance 0.3 > autoTickDistance: not the same shot, so aesthetics still decides.
+        let g = DuplicateGroup(kind: .near, members: [asset("a"), asset("b")])
+        func run(_ a: Double, _ b: Double) -> [Suggestion] {
+            let q: [String: QualitySignals] = ["a": sig(aes: a), "b": sig(aes: b)]
+            return Recommender.suggestions(for: [g], quality: { q[$0] }, similarity: sim(0.3))
+        }
+        let s = run(-0.2, 0.2)
+        XCTAssertEqual(s[0].keeperID, "b")
+        XCTAssertEqual(s[0].reason, "Similar shot · lower quality than the kept shot")
+        XCTAssertEqual(run(0.1, 0.2)[0].keeperID, "a")
+    }
+
+    func test_aesthetics_ignoredForSameShot_largerFileStaysKeeper() {
+        // a: smaller file, aesthetics 0.7 (re-encode); b: larger file, aesthetics -0.2 (original).
+        let g = DuplicateGroup(kind: .near, members: [asset("a", size: 500), asset("b", size: 2000)])
+        let q: [String: QualitySignals] = ["a": sig(aes: 0.7), "b": sig(aes: -0.2)]
+        let s = Recommender.suggestions(for: [g], quality: { q[$0] }, similarity: sim(0.1))
+        XCTAssertEqual(s.map(\.id), ["a"])
+        XCTAssertEqual(s[0].keeperID, "b")
+        XCTAssertFalse(s[0].reason.contains("lower quality"))
+        // exact groups are same-shot too
+        let e = DuplicateGroup(kind: .exact, members: [asset("a", size: 500), asset("b", size: 2000)])
+        let se = Recommender.suggestions(for: [e], quality: { q[$0] }, similarity: sim(0.1))
+        XCTAssertEqual(se[0].keeperID, "b")
     }
 
     func test_anyMemberMissingSignals_usesTodaysRuleForWholeGroup() {

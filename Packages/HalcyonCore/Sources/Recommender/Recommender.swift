@@ -36,7 +36,8 @@ public enum Recommender {
             guard member.id != keeper.id, !member.isFavorite else { return nil }
             var reason: String
             var autoTick = true
-            let detail = keeperDetail(keeper: quality(keeper.id), member: quality(member.id))
+            let same = isSameShot(keeper, member, group: group, similarity: similarity)
+            let detail = keeperDetail(keeper: quality(keeper.id), member: quality(member.id), sameShot: same)
             switch group.kind {
             case .exact:
                 reason = "Exact duplicate of a photo you're keeping"
@@ -73,7 +74,7 @@ public enum Recommender {
     /// First quality step (2-6) that decides between two photos; `aBetter` says which side wins.
     /// Nil when either side lacks signals or no step is decisive.
     private static func qualityVerdict(
-        _ a: QualitySignals?, _ b: QualitySignals?
+        _ a: QualitySignals?, _ b: QualitySignals?, sameShot: Bool
     ) -> (aBetter: Bool, step: QualityStep)? {
         guard let a, let b else { return nil }
         if a.eyesClosedCount != b.eyesClosedCount {
@@ -86,15 +87,16 @@ public enum Recommender {
         if b.sharpness > 0, b.sharpness >= a.sharpness * T.sharpnessRatio { return (false, .sharpness) }
         let ba = a.darkFraction + a.brightFraction, bb = b.darkFraction + b.brightFraction
         if abs(ba - bb) > T.exposureMargin { return (ba < bb, .exposure) }
-        if let xa = a.aesthetics, let xb = b.aesthetics, abs(xa - xb) > T.aestheticsMargin {
+        // Aesthetics is unstable under re-encoding, so it never decides between copies of the same shot.
+        if !sameShot, let xa = a.aesthetics, let xb = b.aesthetics, abs(xa - xb) > T.aestheticsMargin {
             return (xa > xb, .aesthetics)
         }
         return nil
     }
 
     /// Why the keeper beats this member on quality, or nil when no quality step favours the keeper.
-    private static func keeperDetail(keeper: QualitySignals?, member: QualitySignals?) -> String? {
-        guard let v = qualityVerdict(keeper, member), v.aBetter, let member else { return nil }
+    private static func keeperDetail(keeper: QualitySignals?, member: QualitySignals?, sameShot: Bool) -> String? {
+        guard let v = qualityVerdict(keeper, member, sameShot: sameShot), v.aBetter, let member else { return nil }
         switch v.step {
         case .eyes: return "eyes closed — the kept shot has eyes open"
         case .faces: return "faces look better in the kept shot"
@@ -128,12 +130,13 @@ public enum Recommender {
         for c in pool.dropFirst() {
             // 1. Downscale: a clearly larger copy of the same shot wins.
             let ac = Double(area(c)), ab = Double(area(best))
-            if isSameShot(best, c, group: group, similarity: similarity) {
+            let same = isSameShot(best, c, group: group, similarity: similarity)
+            if same {
                 if ac >= ab * T.downscaleAreaRatio { best = c; continue }
                 if ab >= ac * T.downscaleAreaRatio { continue }
             }
             // 2-6. Quality signals with margins.
-            if let v = qualityVerdict(quality(c.id), quality(best.id)) {
+            if let v = qualityVerdict(quality(c.id), quality(best.id), sameShot: same) {
                 if v.aBetter { best = c }
                 continue
             }

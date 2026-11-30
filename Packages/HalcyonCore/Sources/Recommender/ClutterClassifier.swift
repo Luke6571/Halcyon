@@ -12,14 +12,15 @@ public enum ClutterClassifier {
         if info.isFavorite { return nil }
         if info.isScreenshot { return (.screenshot, "Screenshot", false) }
         guard let q else { return nil }
-        if q.meanLuma < T.darkMeanLuma && q.darkFraction >= T.darkFraction {
+        if q.meanLuma < T.darkMeanLuma && q.darkFraction >= T.darkFraction,
+           q.brightFraction < T.darkMaxBrightFraction {
             return (.dark, "Almost completely black", true)
         }
         if let a = q.aesthetics, a < T.accidentalAesthetics, q.faceCount == 0, q.isUtility != true,
-           q.sharpness < T.blurrySharpness || q.meanLuma < T.accidentalMeanLuma {
+           q.sharpness < T.veryBlurrySharpness || q.meanLuma < T.accidentalMeanLuma {
             return (.accidental, "Looks like an accidental shot", true)
         }
-        if q.sharpness < T.veryBlurrySharpness && (q.aesthetics ?? 0) < 0 {
+        if q.sharpness < T.veryBlurrySharpness, let a = q.aesthetics, a < T.lowQualityAesthetics {
             return (.veryBlurry, "Very blurry", true)
         }
         if q.isUtility == true {
