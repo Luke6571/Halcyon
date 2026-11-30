@@ -6,7 +6,7 @@ public enum ClutterKind: String, Sendable, Hashable, CaseIterable {
 }
 
 public enum SuggestionKind: Sendable, Hashable {
-    case exactDuplicate, nearDuplicate, clutter(ClutterKind)
+    case exactDuplicate, nearDuplicate, clutter(ClutterKind), learned
 }
 
 public struct Suggestion: Sendable, Hashable, Identifiable {

@@ -56,8 +56,15 @@ struct SuggestionCell: View {
         .help(kept ? "Kept. Click to move back to Maybe" : (ticked ? "Move to Maybe" : "Move to To Delete"))
     }
 
-    private var clutterSymbol: (name: String, label: String)? {
-        guard case .clutter(let kind) = suggestion.kind else { return nil }
+    private var kindSymbol: (name: String, label: String)? {
+        switch suggestion.kind {
+        case .exactDuplicate, .nearDuplicate: return nil
+        case .learned: return ("brain.head.profile", "Learned from your answers")
+        case .clutter(let kind): return clutterSymbol(kind)
+        }
+    }
+
+    private func clutterSymbol(_ kind: ClutterKind) -> (name: String, label: String) {
         switch kind {
         case .screenshot: return ("camera.viewfinder", "Screenshot")
         case .blurry, .veryBlurry: return ("drop", "Blurry")
@@ -69,7 +76,7 @@ struct SuggestionCell: View {
     }
 
     @ViewBuilder private var kindBadge: some View {
-        if let symbol = clutterSymbol {
+        if let symbol = kindSymbol {
             Image(systemName: symbol.name)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.white)

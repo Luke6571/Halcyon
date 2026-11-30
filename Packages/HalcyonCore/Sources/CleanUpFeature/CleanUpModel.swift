@@ -19,6 +19,7 @@ extension ResultsFilter {
     func matches(_ s: Suggestion) -> Bool {
         switch (self, s.kind) {
         case (.all, _): return true
+        case (_, .learned): return false // only `.all` until learned suggestions get their own filter
         case (.duplicates, .exactDuplicate), (.duplicates, .nearDuplicate): return true
         case (.screenshots, .clutter(.screenshot)): return true
         case (.blurry, .clutter(.veryBlurry)), (.blurry, .clutter(.blurry)): return true

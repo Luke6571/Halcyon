@@ -19,25 +19,41 @@ public enum Recommender {
         quality: (String) -> QualitySignals?,
         similarity: (_ keeperID: String, _ memberID: String) -> NearSimilarity?
     ) -> [Suggestion] {
-        groups.flatMap { suggestions(in: $0, quality: quality, similarity: similarity) }
+        suggestions(for: groups, quality: quality, similarity: similarity, pairPreference: { _, _ in nil })
+    }
+
+    /// `pairPreference(a, b)` is the learned P(a is a better keeper than b), or nil when no pair model is active.
+    public static func suggestions(
+        for groups: [DuplicateGroup],
+        quality: (String) -> QualitySignals?,
+        similarity: (_ keeperID: String, _ memberID: String) -> NearSimilarity?,
+        pairPreference: (_ a: String, _ b: String) -> Double?
+    ) -> [Suggestion] {
+        groups.flatMap {
+            suggestions(in: $0, quality: quality, similarity: similarity, pairPreference: pairPreference)
+        }
     }
 
     private static func suggestions(
         in group: DuplicateGroup,
         quality rawQuality: (String) -> QualitySignals?,
-        similarity: (_ keeperID: String, _ memberID: String) -> NearSimilarity?
+        similarity: (_ keeperID: String, _ memberID: String) -> NearSimilarity?,
+        pairPreference: (_ a: String, _ b: String) -> Double?
     ) -> [Suggestion] {
         // Missing signals never change a keeper: if any member lacks them, use today's rule for the whole group.
         let complete = group.members.allSatisfy { rawQuality($0.id) != nil }
         func quality(_ id: String) -> QualitySignals? { complete ? rawQuality(id) : nil }
-        guard let keeper = keeper(of: group, quality: quality, similarity: similarity) else { return [] }
+        func verdict(_ a: AssetInfo, _ b: AssetInfo, sameShot: Bool) -> (aBetter: Bool, step: KeeperStep)? {
+            keeperVerdict(a, b, quality: quality, pairPreference: pairPreference, sameShot: sameShot)
+        }
+        guard let keeper = keeper(of: group, similarity: similarity, verdict: verdict) else { return [] }
         let keeperArea = area(keeper)
         return group.members.compactMap { member in
             guard member.id != keeper.id, !member.isFavorite else { return nil }
             var reason: String
             var autoTick = true
             let same = isSameShot(keeper, member, group: group, similarity: similarity)
-            let detail = keeperDetail(keeper: quality(keeper.id), member: quality(member.id), sameShot: same)
+            let detail = keeperDetail(verdict(keeper, member, sameShot: same), member: quality(member.id))
             switch group.kind {
             case .exact:
                 reason = "Exact duplicate of a photo you're keeping"
@@ -69,17 +85,34 @@ public enum Recommender {
 
     private typealias T = QualityThresholds
 
-    private enum QualityStep { case eyes, faces, sharpness, exposure, aesthetics }
+    private enum KeeperStep { case eyes, pair, faces, sharpness, exposure, aesthetics }
 
-    /// First quality step (2-6) that decides between two photos; `aBetter` says which side wins.
-    /// Nil when either side lacks signals or no step is decisive.
-    private static func qualityVerdict(
-        _ a: QualitySignals?, _ b: QualitySignals?, sameShot: Bool
-    ) -> (aBetter: Bool, step: QualityStep)? {
-        guard let a, let b else { return nil }
-        if a.eyesClosedCount != b.eyesClosedCount {
-            return (a.eyesClosedCount < b.eyesClosedCount, .eyes)
+    /// First step after downscale that decides between two photos; `aBetter` says which side wins.
+    /// Eyes, then the learned pair model, then the remaining quality steps. Nil when no step is decisive.
+    private static func keeperVerdict(
+        _ a: AssetInfo, _ b: AssetInfo,
+        quality: (String) -> QualitySignals?,
+        pairPreference: (String, String) -> Double?,
+        sameShot: Bool
+    ) -> (aBetter: Bool, step: KeeperStep)? {
+        let qa = quality(a.id), qb = quality(b.id)
+        // Eyes only apply when both have signals.
+        if let qa, let qb, qa.eyesClosedCount != qb.eyesClosedCount {
+            return (qa.eyesClosedCount < qb.eyesClosedCount, .eyes)
         }
+        // The pair model applies whenever it has an opinion, whether or not quality signals are complete.
+        if let p = pairPreference(a.id, b.id) {
+            if p >= LearningThresholds.pairConfident { return (true, .pair) }
+            if 1 - p >= LearningThresholds.pairConfident { return (false, .pair) }
+        }
+        guard let qa, let qb else { return nil }
+        return qualityVerdict(qa, qb, sameShot: sameShot)
+    }
+
+    /// Quality steps after eyes (faces, sharpness, exposure, aesthetics) with margins.
+    private static func qualityVerdict(
+        _ a: QualitySignals, _ b: QualitySignals, sameShot: Bool
+    ) -> (aBetter: Bool, step: KeeperStep)? {
         if let fa = a.faceQuality, let fb = b.faceQuality, abs(fa - fb) > T.faceQualityMargin {
             return (fa > fb, .faces)
         }
@@ -94,14 +127,16 @@ public enum Recommender {
         return nil
     }
 
-    /// Why the keeper beats this member on quality, or nil when no quality step favours the keeper.
-    private static func keeperDetail(keeper: QualitySignals?, member: QualitySignals?, sameShot: Bool) -> String? {
-        guard let v = qualityVerdict(keeper, member, sameShot: sameShot), v.aBetter, let member else { return nil }
+    /// Why the keeper beats this member, or nil when no step favours the keeper.
+    private static func keeperDetail(_ verdict: (aBetter: Bool, step: KeeperStep)?, member: QualitySignals?) -> String? {
+        guard let v = verdict, v.aBetter else { return nil }
         switch v.step {
         case .eyes: return "eyes closed — the kept shot has eyes open"
+        case .pair: return "you usually prefer shots like the kept one"
         case .faces: return "faces look better in the kept shot"
         case .sharpness: return "blurrier than the kept shot"
         case .exposure:
+            guard let member else { return nil }
             return member.darkFraction > member.brightFraction
                 ? "darker than the kept shot" : "more washed out than the kept shot"
         case .aesthetics: return "lower quality than the kept shot"
@@ -120,8 +155,8 @@ public enum Recommender {
     /// Favourites pool first, then a deterministic tournament in group order.
     private static func keeper(
         of group: DuplicateGroup,
-        quality: (String) -> QualitySignals?,
-        similarity: (String, String) -> NearSimilarity?
+        similarity: (String, String) -> NearSimilarity?,
+        verdict: (AssetInfo, AssetInfo, Bool) -> (aBetter: Bool, step: KeeperStep)?
     ) -> AssetInfo? {
         let members = group.members
         let favorites = members.filter(\.isFavorite)
@@ -135,8 +170,8 @@ public enum Recommender {
                 if ac >= ab * T.downscaleAreaRatio { best = c; continue }
                 if ab >= ac * T.downscaleAreaRatio { continue }
             }
-            // 2-6. Quality signals with margins.
-            if let v = qualityVerdict(quality(c.id), quality(best.id), sameShot: same) {
+            // 2. Eyes, then the learned pair preference, then the remaining quality signals with margins.
+            if let v = verdict(c, best, same) {
                 if v.aBetter { best = c }
                 continue
             }
