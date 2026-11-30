@@ -146,10 +146,11 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
         return try await requestImage(asset, target, mode: .highQualityFormat, network: true)
     }
 
-    /// One cancellable PhotoKit image request; its continuation resumes exactly once.
+    /// One cancellable PhotoKit image request; its continuation resumes exactly once,
+    /// even if PhotoKit never calls back after cancellation.
     private func requestImage(
         _ asset: PHAsset, _ target: CGSize, mode: PHImageRequestOptionsDeliveryMode, network: Bool,
-        acceptDegraded: Bool = false, resize: PHImageRequestOptionsResizeMode = .none
+        acceptDegraded: Bool = false, resize: PHImageRequestOptionsResizeMode = .exact
     ) async throws -> CGImage? {
         try Task.checkCancellation()
         let options = PHImageRequestOptions()
@@ -158,23 +159,27 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
         options.isNetworkAccessAllowed = network
         options.isSynchronous = false
         let manager = imageManager
-        let request = ImageRequest()
+        let request = ImageRequest { manager.cancelImageRequest($0) }
         let image: CGImage? = await withTaskCancellationHandler {
             await withCheckedContinuation { (cont: CheckedContinuation<CGImage?, Never>) in
+                guard request.attach({ cont.resume(returning: $0) }) else { return }
                 let id = manager.requestImage(for: asset, targetSize: target, contentMode: .aspectFit, options: options) { image, info in
                     let info = info ?? [:]
                     let degraded = (info[PHImageResultIsDegradedKey] as? Bool) == true
                     let failed = info[PHImageErrorKey] != nil || (info[PHImageCancelledKey] as? Bool) == true
-                    if degraded && !acceptDegraded && !failed { return }
-                    guard request.claim() else { return }
-                    guard !failed, let image else { cont.resume(returning: nil); return }
+                    if failed { request.deliver(nil); return }
+                    // Degraded images are ignored unless accepted; a nil image waits for the next callback
+                    // (or fails when the final callback arrives).
+                    if degraded && (!acceptDegraded || image == nil) { return }
+                    guard let image else { request.deliver(nil); return }
                     var rect = CGRect(origin: .zero, size: image.size)
-                    cont.resume(returning: image.cgImage(forProposedRect: &rect, context: nil, hints: nil))
+                    let cg = image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+                    request.deliver(cg, stopRequest: degraded)
                 }
-                request.started(id, manager: manager)
+                request.started(id)
             }
         } onCancel: {
-            request.cancel(manager: manager)
+            request.cancel()
         }
         try Task.checkCancellation()
         return image
@@ -268,23 +273,53 @@ private final class HashingRequest: @unchecked Sendable {
     }
 }
 
-/// Tracks an image request so it can be cancelled from any thread, and guards single resumption.
-private final class ImageRequest: @unchecked Sendable {
+/// Tracks one image request: guards single resumption and resumes with nil itself on cancel,
+/// so a task never hangs if PhotoKit stays silent after `cancelImageRequest`.
+final class ImageRequest: @unchecked Sendable {
     private let lock = NSLock()
-    private var requestID: PHImageRequestID?
+    private let cancelRequest: @Sendable (Int32) -> Void
+    private var requestID: Int32?
+    private var resume: (@Sendable (CGImage?) -> Void)?
     private var cancelled = false
     private var resumed = false
 
-    /// True exactly once: the caller that gets it may resume the continuation.
-    func claim() -> Bool { lock.withLock { if resumed { return false }; resumed = true; return true } }
+    init(cancelRequest: @escaping @Sendable (Int32) -> Void) { self.cancelRequest = cancelRequest }
 
-    func started(_ id: PHImageRequestID, manager: PHImageManager) {
-        let cancelNow = lock.withLock { () -> Bool in requestID = id; return cancelled }
-        if cancelNow { manager.cancelImageRequest(id) }
+    /// Installs the resume closure. False (and it resumes nil) if already cancelled: do not start the request.
+    func attach(_ resume: @escaping @Sendable (CGImage?) -> Void) -> Bool {
+        let alreadyCancelled = lock.withLock { () -> Bool in
+            if cancelled { resumed = true; return true }
+            self.resume = resume
+            return false
+        }
+        if alreadyCancelled { resume(nil) }
+        return !alreadyCancelled
     }
 
-    func cancel(manager: PHImageManager) {
-        let id = lock.withLock { () -> PHImageRequestID? in cancelled = true; return requestID }
-        if let id { manager.cancelImageRequest(id) }
+    /// Resumes with `image` unless something already resumed. `stopRequest` also cancels the underlying request.
+    func deliver(_ image: CGImage?, stopRequest: Bool = false) {
+        let (fn, id) = lock.withLock { () -> ((@Sendable (CGImage?) -> Void)?, Int32?) in
+            if resumed { return (nil, nil) }
+            resumed = true
+            return (resume, requestID)
+        }
+        fn?(image)
+        if stopRequest, let id { cancelRequest(id) }
+    }
+
+    func started(_ id: Int32) {
+        let stopNow = lock.withLock { () -> Bool in requestID = id; return cancelled || resumed }
+        if stopNow { cancelRequest(id) }
+    }
+
+    func cancel() {
+        let (fn, id) = lock.withLock { () -> ((@Sendable (CGImage?) -> Void)?, Int32?) in
+            cancelled = true
+            if resumed { return (nil, requestID) }
+            resumed = true
+            return (resume, requestID)
+        }
+        fn?(nil)
+        if let id { cancelRequest(id) }
     }
 }
