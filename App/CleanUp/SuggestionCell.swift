@@ -8,6 +8,11 @@ struct SuggestionCell: View {
     let suggestion: Suggestion
     let keeper: AssetInfo?
     let ticked: Bool
+    var kept = false
+    var selected = false
+    var onSelect: () -> Void = {}
+    var onOpen: () -> Void = {}
+    /// Moves the tile between tabs: ticks/unticks it, or un-keeps it in the Kept tab.
     var onToggle: () -> Void = {}
 
     static let side: CGFloat = 160
@@ -22,7 +27,7 @@ struct SuggestionCell: View {
                 .overlay(alignment: .bottomTrailing) { keeperInset }
                 .overlay {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(ticked ? Color.red.opacity(0.7) : .clear, lineWidth: 2)
+                        .strokeBorder(selected ? Color.accentColor : (ticked ? Color.red.opacity(0.7) : .clear), lineWidth: 3)
                 }
             Text(suggestion.reason)
                 .font(.caption)
@@ -31,18 +36,23 @@ struct SuggestionCell: View {
                 .frame(width: Self.side, alignment: .leading)
         }
         .contentShape(Rectangle())
-        .onTapGesture(perform: onToggle)
+        .onTapGesture(count: 2, perform: onOpen)
+        .onTapGesture(perform: onSelect)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
     }
 
     private var badge: some View {
-        Image(systemName: ticked ? "checkmark.circle.fill" : "plus.circle.fill")
-            .font(.title2)
-            .symbolRenderingMode(.palette)
-            .foregroundStyle(.white, ticked ? Color.red : Color.black.opacity(0.45))
-            .shadow(radius: 2)
-            .padding(8)
+        Button(action: onToggle) {
+            Image(systemName: kept ? "bookmark.circle.fill" : (ticked ? "checkmark.circle.fill" : "plus.circle.fill"))
+                .font(.title2)
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, kept ? Color.blue : (ticked ? Color.red : Color.black.opacity(0.45)))
+                .shadow(radius: 2)
+        }
+        .buttonStyle(.plain)
+        .padding(8)
+        .help(kept ? "Kept. Click to move back to Maybe" : (ticked ? "Move to Maybe" : "Move to To Delete"))
     }
 
     @ViewBuilder private var keeperInset: some View {

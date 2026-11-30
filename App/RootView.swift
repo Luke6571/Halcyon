@@ -23,6 +23,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
 struct RootView: View {
     let library: any PhotoLibrary
     let cleanUp: CleanUpModel
+    @AppStorage("downloadPreviews") private var downloadPreviews = true
     @State private var selection: SidebarItem? = .cleanUp
 
     var body: some View {
@@ -38,9 +39,12 @@ struct RootView: View {
                 CleanUpView(library: library, model: cleanUp)
             case .library:
                 LibraryGridView(library: library)
-            case .train, .settings:
+            case .settings:
+                SettingsView(model: cleanUp)
+            case .train:
                 Text("Coming soon").foregroundStyle(.secondary)
             }
         }
+        .onChange(of: downloadPreviews, initial: true) { _, on in cleanUp.allowNetworkPreviews = on }
     }
 }

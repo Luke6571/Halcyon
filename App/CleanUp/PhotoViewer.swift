@@ -1,0 +1,119 @@
+import SwiftUI
+import CleanUpFeature
+import LibraryKit
+import Recommender
+
+/// Side-by-side comparison of a suggestion and the copy being kept.
+struct PhotoViewer: View {
+    let library: any PhotoLibrary
+    let model: CleanUpModel
+    @Binding var currentID: String?
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+
+    private var items: [Suggestion] {
+        switch model.tab {
+        case .toDelete: model.toDeleteItems
+        case .maybe: model.maybeItems
+        case .kept: model.keptItems
+        }
+    }
+    private var index: Int? { items.firstIndex { $0.id == currentID } }
+    private var current: Suggestion? { index.map { items[$0] } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let s = current {
+                HStack(alignment: .top, spacing: 20) {
+                    pane(title: "This photo", id: s.id, asset: s.asset, reason: s.reason)
+                    if let keeper = model.keeper(for: s) {
+                        pane(title: "Keeping", id: keeper.id, asset: keeper, reason: nil)
+                    }
+                }
+                .padding(20)
+            }
+            Divider()
+            HStack {
+                Button { step(-1) } label: { Image(systemName: "chevron.left") }
+                    .disabled((index ?? 0) == 0)
+                Button { step(1) } label: { Image(systemName: "chevron.right") }
+                    .disabled((index ?? 0) >= items.count - 1)
+                if let index { Text("\(index + 1) of \(items.count)").foregroundStyle(.secondary).monospacedDigit() }
+                Spacer()
+                Text("D delete · M maybe · K keep · Esc close").font(.caption).foregroundStyle(.secondary)
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 20).padding(.vertical, 10)
+            .background(.bar)
+        }
+        .frame(minWidth: 760, idealWidth: 1000, minHeight: 520, idealHeight: 700)
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onAppear { focused = true }
+        .onKeyPress(.leftArrow) { step(-1); return .handled }
+        .onKeyPress(.rightArrow) { step(1); return .handled }
+        .onKeyPress(.escape) { dismiss(); return .handled }
+        .onKeyPress(characters: ["d", "D"]) { _ in moveCurrent(to: .toDelete) }
+        .onKeyPress(characters: ["m", "M"]) { _ in moveCurrent(to: .maybe) }
+        .onKeyPress(characters: ["k", "K"]) { _ in moveCurrent(to: .kept) }
+    }
+
+    private func step(_ delta: Int) {
+        guard let index, items.indices.contains(index + delta) else { return }
+        currentID = items[index + delta].id
+    }
+
+    private func moveCurrent(to tab: ResultsTab) -> KeyPress.Result {
+        guard let index, tab != model.tab else { return .handled }
+        let id = items[index].id
+        let next = items.indices.contains(index + 1) ? items[index + 1].id : nil
+        withAnimation(.snappy) { model.move(id, to: tab) }
+        if let next { currentID = next } else { dismiss() }
+        return .handled
+    }
+
+    private func pane(title: String, id: String, asset: AssetInfo, reason: String?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            Text(reason ?? " ").font(.callout).foregroundStyle(.secondary).lineLimit(2)
+            ViewerImage(library: library, assetID: id, allowNetwork: model.allowNetworkPreviews)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(asset.pixelWidth) × \(asset.pixelHeight) px")
+                Text(asset.fileSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "Size unknown")
+                Text(asset.creationDate.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "Date unknown")
+            }
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+private struct ViewerImage: View {
+    let library: any PhotoLibrary
+    let assetID: String
+    let allowNetwork: Bool
+    @State private var image: CGImage?
+    @State private var loading = true
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.quaternary)
+            if let image {
+                Image(decorative: image, scale: 1).resizable().scaledToFit()
+            } else if loading {
+                ProgressView()
+            } else {
+                Image(systemName: "icloud").font(.largeTitle).foregroundStyle(.secondary)
+            }
+        }
+        .task(id: assetID) {
+            loading = true
+            image = nil
+            image = (try? await library.thumbnail(for: assetID, maxPixel: 1600, allowNetwork: allowNetwork)) ?? nil
+            loading = false
+        }
+    }
+}

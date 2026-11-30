@@ -6,6 +6,9 @@ import Recommender
 struct CleanUpView: View {
     let library: any PhotoLibrary
     @Bindable var model: CleanUpModel
+    @State private var selectedID: String?
+    @State private var viewerID: String?
+    @State private var confirmingReset = false
 
     var body: some View {
         Group {
@@ -28,6 +31,10 @@ struct CleanUpView: View {
         .navigationTitle("Clean Up")
         .toolbar { if model.state != .needsAccess { toolbarContent } }
         .task { await model.onAppear() }
+        .resetKeptConfirmation(isPresented: $confirmingReset, count: model.keptTotalCount) { model.resetKept() }
+        .sheet(isPresented: Binding(get: { viewerID != nil }, set: { if !$0 { viewerID = nil } })) {
+            PhotoViewer(library: library, model: model, currentID: $viewerID)
+        }
         .alert("Something went wrong", isPresented: errorBinding) {
             Button("OK") { model.clearError() }
         } message: { Text(model.errorMessage ?? "") }
@@ -89,16 +96,19 @@ struct CleanUpView: View {
                 Picker("Results", selection: $model.tab) {
                     Text("To Delete (\(model.toDeleteItems.count))").tag(ResultsTab.toDelete)
                     Text("Maybe (\(model.maybeItems.count))").tag(ResultsTab.maybe)
+                    Text("Kept (\(model.keptItems.count))").tag(ResultsTab.kept)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(maxWidth: 320)
+                .frame(maxWidth: 400)
+                tabActions
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 8)
             ScrollView {
                 if currentItems.isEmpty {
-                    Text(model.tab == .toDelete ? "Nothing to delete — check Maybe" : "Nothing here")
+                    Text(model.tab == .toDelete ? "Nothing to delete — check Maybe"
+                         : model.tab == .kept ? "No kept photos in these results" : "Nothing here")
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity).padding(.top, 60)
                 } else {
@@ -106,8 +116,13 @@ struct CleanUpView: View {
                               alignment: .leading, spacing: 16) {
                         ForEach(currentItems) { s in
                             SuggestionCell(library: library, suggestion: s, keeper: model.keeper(for: s),
-                                           ticked: model.ticked.contains(s.id)) {
-                                withAnimation(.snappy) { model.toggle(s.id) }
+                                           ticked: model.ticked.contains(s.id), kept: model.tab == .kept,
+                                           selected: selectedID == s.id,
+                                           onSelect: { selectedID = s.id },
+                                           onOpen: { selectedID = s.id; viewerID = s.id }) {
+                                withAnimation(.snappy) {
+                                    if model.tab == .kept { model.unkeep(s.id) } else { model.toggle(s.id) }
+                                }
                             }
                             .transition(.scale.combined(with: .opacity))
                         }
@@ -116,8 +131,26 @@ struct CleanUpView: View {
                     .allowsHitTesting(model.state != .deleting)
                 }
             }
+            .focusable()
+            .focusEffectDisabled()
+            .onKeyPress(.space) {
+                guard let selectedID, currentItems.contains(where: { $0.id == selectedID }) else { return .ignored }
+                viewerID = selectedID
+                return .handled
+            }
             Divider()
             bottomBar
+        }
+    }
+
+    @ViewBuilder private var tabActions: some View {
+        switch model.tab {
+        case .toDelete, .maybe:
+            Button("Keep all") { withAnimation(.snappy) { model.keepAll(model.tab) } }
+                .disabled(currentItems.isEmpty || model.state == .deleting)
+        case .kept:
+            Button("Reset kept photos…") { confirmingReset = true }
+                .disabled(model.keptTotalCount == 0)
         }
     }
 
