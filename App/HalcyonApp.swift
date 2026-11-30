@@ -13,7 +13,7 @@ struct HalcyonApp: App {
     init() {
         let library = PhotoKitLibrary()
         let cache = Self.openCache()
-        let pipeline = AnalysisPipeline(library: library, cache: cache, printer: FeaturePrinter())
+        let pipeline = AnalysisPipeline(library: library, cache: cache, worker: VisionWorker())
         self.library = library
         _model = State(initialValue: CleanUpModel(library: library, pipeline: pipeline, cache: cache))
     }

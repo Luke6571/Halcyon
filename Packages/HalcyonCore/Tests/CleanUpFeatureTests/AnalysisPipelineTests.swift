@@ -27,7 +27,7 @@ final class AnalysisPipelineTests: XCTestCase {
 
     private func pipeline(_ lib: FakePhotoLibrary, cache: AnalysisCache? = nil, maxConcurrency: Int = 4) throws -> AnalysisPipeline {
         AnalysisPipeline(library: lib, cache: try cache ?? AnalysisCache(path: ":memory:"),
-                         printer: FeaturePrinter(), maxConcurrency: maxConcurrency)
+                         worker: VisionWorker(), maxConcurrency: maxConcurrency)
     }
 
     func test_findsNearDuplicatePair_endToEnd() async throws {
@@ -135,6 +135,33 @@ final class AnalysisPipelineTests: XCTestCase {
             XCTFail("expected CancellationError")
         } catch is CancellationError {
         }
+    }
+
+    func test_overlappingRuns_neverDeadlock() async throws {
+        let images = (1...4).map { FixtureImages.noisePattern(seed: UInt64($0)) }
+        let ids = (0..<40).map { "id\($0)" }
+        let lib = FakePhotoLibrary(
+            assets: ids.enumerated().map { info($1, offset: Double($0), size: Int64($0 + 1)) },
+            thumbnails: Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, images[$0 % images.count]) }))
+        let p = try pipeline(lib)
+        let range = self.range
+        let outcome = try await withTimeout(30) { () -> (Int, Int, Int) in
+            let cancelledA = Task { try await p.run(range: range, allowNetworkPreviews: true) { _ in } }
+            let cancelledB = Task { try await p.run(range: range, allowNetworkPreviews: true) { _ in } }
+            let kept = Task { try await p.run(range: range, allowNetworkPreviews: true) { _ in } }
+            try await Task.sleep(for: .milliseconds(20))
+            cancelledA.cancel()
+            cancelledB.cancel()
+            var cancellations = 0
+            for t in [cancelledA, cancelledB] {
+                do { _ = try await t.value } catch is CancellationError { cancellations += 1 }
+            }
+            let result = try await kept.value
+            return (cancellations, result.analyzedCount, result.unavailableCount)
+        }
+        XCTAssertEqual(outcome.0, 2)
+        XCTAssertEqual(outcome.1, 40)
+        XCTAssertEqual(outcome.2, 0)
     }
 
     func test_progress_reachesTotal() async throws {

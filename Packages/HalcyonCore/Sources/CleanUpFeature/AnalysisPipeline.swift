@@ -38,17 +38,40 @@ public actor AnalysisPipeline {
 
     private let library: any PhotoLibrary
     private let cache: AnalysisCache
-    private let printer: FeaturePrinter
+    private let worker: VisionWorker
     private let maxConcurrency: Int
+    /// Completes when the most recently started run (and every run before it) has fully finished.
+    private var current: Task<Void, Never>?
 
-    public init(library: any PhotoLibrary, cache: AnalysisCache, printer: FeaturePrinter, maxConcurrency: Int = 4) {
+    /// Blocking work (Vision, dHash, GRDB) runs on `worker`'s queue and GRDB's queue,
+    /// never on the cooperative thread pool.
+    public init(library: any PhotoLibrary, cache: AnalysisCache, worker: VisionWorker, maxConcurrency: Int = 4) {
         self.library = library
         self.cache = cache
-        self.printer = printer
+        self.worker = worker
         self.maxConcurrency = max(1, maxConcurrency)
     }
 
+    /// Runs are serialized: a run starts only after every earlier run, including cancelled ones,
+    /// has fully finished. A run that is cancelled while waiting throws `CancellationError`
+    /// right away; later runs still wait for the earlier ones.
     public func run(
+        range: DateRange,
+        allowNetworkPreviews: Bool,
+        onProgress: @Sendable (AnalysisProgress) -> Void
+    ) async throws -> AnalysisResult {
+        let previous = current
+        let (finished, finish) = AsyncStream<Never>.makeStream()
+        current = Task {
+            await previous?.value
+            for await _ in finished {}
+        }
+        defer { finish.finish() }
+        if let previous { try await Self.wait(for: previous) }
+        return try await execute(range: range, allowNetworkPreviews: allowNetworkPreviews, onProgress: onProgress)
+    }
+
+    private func execute(
         range: DateRange,
         allowNetworkPreviews: Bool,
         onProgress: @Sendable (AnalysisProgress) -> Void
@@ -57,10 +80,10 @@ public actor AnalysisPipeline {
         let assets = try await library.assets(in: range, mediaTypes: [.image])
 
         // 1. Fingerprint (cache first), bounded concurrency.
-        let library = self.library, cache = self.cache, printer = self.printer
+        let library = self.library, cache = self.cache, worker = self.worker
         var processed = 0
         let outcomes: [AnalyzedAsset?] = try await Self.boundedMap(assets, limit: maxConcurrency, work: { info in
-            try await Self.fingerprint(info, library: library, cache: cache, printer: printer,
+            try await Self.fingerprint(info, library: library, cache: cache, worker: worker,
                                        allowNetwork: allowNetworkPreviews)
         }, each: {
             processed += 1
@@ -105,10 +128,10 @@ public actor AnalysisPipeline {
 
     /// nil = unavailable (skipped). Only cancellation is rethrown.
     private static func fingerprint(
-        _ info: AssetInfo, library: any PhotoLibrary, cache: AnalysisCache, printer: FeaturePrinter,
+        _ info: AssetInfo, library: any PhotoLibrary, cache: AnalysisCache, worker: VisionWorker,
         allowNetwork: Bool
     ) async throws -> AnalyzedAsset? {
-        if let hit = try? cache.fetch(assetID: info.id, modificationDate: info.modificationDate) {
+        if let hit = try? await cache.fetchAsync(assetID: info.id, modificationDate: info.modificationDate) {
             return AnalyzedAsset(info: info, dHash: hit.dHash, featurePrint: hit.featurePrint, sha256: hit.sha256)
         }
         let image: CGImage?
@@ -120,9 +143,16 @@ public actor AnalysisPipeline {
         } catch {
             return nil
         }
-        guard let image, let fp = try? printer.featurePrint(for: image) else { return nil }
-        let hash = PerceptualHash.dHash(image)
-        try? cache.upsert(CachedAnalysis(assetID: info.id, modificationDate: info.modificationDate,
+        guard let image else { return nil }
+        let fp: FeaturePrint, hash: UInt64
+        do {
+            (fp, hash) = try await worker.analyse(image)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return nil
+        }
+        try? await cache.upsertAsync(CachedAnalysis(assetID: info.id, modificationDate: info.modificationDate,
                                          dHash: hash, featurePrint: fp, sha256: nil))
         return AnalyzedAsset(info: info, dHash: hash, featurePrint: fp)
     }
@@ -137,8 +167,24 @@ public actor AnalysisPipeline {
         } catch {
             return nil
         }
-        try? cache.setChecksum(assetID: id, sha256: sha)
+        try? await cache.setChecksumAsync(assetID: id, sha256: sha)
         return sha
+    }
+
+    /// Waits for `task` to finish, or throws `CancellationError` as soon as the caller is cancelled.
+    private static func wait(for task: Task<Void, Never>) async throws {
+        let gate = Gate()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                gate.install(continuation)
+                Task {
+                    await task.value
+                    gate.open(.success(()))
+                }
+            }
+        } onCancel: {
+            gate.open(.failure(CancellationError()))
+        }
     }
 
     /// Runs `work` over `items` with at most `limit` in flight; results keep input order.
@@ -167,5 +213,39 @@ public actor AnalysisPipeline {
             }
         }
         return results.map { $0! }
+    }
+}
+
+/// A one-shot continuation: the first `open` wins, later ones are ignored.
+private final class Gate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Void, any Error>?
+    private var outcome: Result<Void, any Error>?
+    private var opened = false
+
+    func install(_ c: CheckedContinuation<Void, any Error>) {
+        lock.lock()
+        if let outcome {
+            self.outcome = nil
+            lock.unlock()
+            c.resume(with: outcome)
+            return
+        }
+        continuation = c
+        lock.unlock()
+    }
+
+    func open(_ result: Result<Void, any Error>) {
+        lock.lock()
+        guard !opened else { lock.unlock(); return }
+        opened = true
+        if let c = continuation {
+            continuation = nil
+            lock.unlock()
+            c.resume(with: result)
+        } else {
+            outcome = result
+            lock.unlock()
+        }
     }
 }

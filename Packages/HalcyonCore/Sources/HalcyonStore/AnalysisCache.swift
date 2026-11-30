@@ -31,48 +31,69 @@ public final class AnalysisCache: Sendable {
 
     /// Returns nil on a miss, a changed modification date, a different Vision revision, or a corrupt blob.
     public func fetch(assetID: String, modificationDate: Date?) throws -> CachedAnalysis? {
-        try dbQueue.read { db in
-            guard let row = try Row.fetchOne(db, sql: "SELECT * FROM analysis WHERE assetID = ?", arguments: [assetID])
-            else { return nil }
-            let stored: Double? = row["modificationDate"]
-            guard stored == modificationDate?.timeIntervalSince1970 else { return nil }
-            let revision: Int = row["featurePrintRevision"]
-            let count: Int = row["featurePrintElementCount"]
-            let blob: Data = row["featurePrint"]
-            guard revision == FeaturePrinter.revision, count >= 0, blob.count == count * MemoryLayout<Float>.size
-            else { return nil }
-            let hash: Int64 = row["dHash"]
-            return CachedAnalysis(
-                assetID: assetID,
-                modificationDate: stored.map(Date.init(timeIntervalSince1970:)),
-                dHash: UInt64(bitPattern: hash),
-                featurePrint: FeaturePrint(data: blob, elementCount: count),
-                sha256: row["sha256"])
-        }
+        try dbQueue.read { db in try Self.fetch(db, assetID: assetID, modificationDate: modificationDate) }
+    }
+
+    /// Async variant of `fetch`: suspends instead of blocking while GRDB works on its own queue.
+    public func fetchAsync(assetID: String, modificationDate: Date?) async throws -> CachedAnalysis? {
+        try await dbQueue.read { db in try Self.fetch(db, assetID: assetID, modificationDate: modificationDate) }
+    }
+
+    private static func fetch(_ db: Database, assetID: String, modificationDate: Date?) throws -> CachedAnalysis? {
+        guard let row = try Row.fetchOne(db, sql: "SELECT * FROM analysis WHERE assetID = ?", arguments: [assetID])
+        else { return nil }
+        let stored: Double? = row["modificationDate"]
+        guard stored == modificationDate?.timeIntervalSince1970 else { return nil }
+        let revision: Int = row["featurePrintRevision"]
+        let count: Int = row["featurePrintElementCount"]
+        let blob: Data = row["featurePrint"]
+        guard revision == FeaturePrinter.revision, count >= 0, blob.count == count * MemoryLayout<Float>.size
+        else { return nil }
+        let hash: Int64 = row["dHash"]
+        return CachedAnalysis(
+            assetID: assetID,
+            modificationDate: stored.map(Date.init(timeIntervalSince1970:)),
+            dHash: UInt64(bitPattern: hash),
+            featurePrint: FeaturePrint(data: blob, elementCount: count),
+            sha256: row["sha256"])
     }
 
     /// Keeps an existing checksum when the new value is nil and the modification date is unchanged.
     public func upsert(_ a: CachedAnalysis) throws {
-        try dbQueue.write { db in
-            let newMod = a.modificationDate?.timeIntervalSince1970
-            var sha = a.sha256
-            if sha == nil,
-               let row = try Row.fetchOne(db, sql: "SELECT modificationDate, sha256 FROM analysis WHERE assetID = ?",
-                                          arguments: [a.assetID]),
-               (row["modificationDate"] as Double?) == newMod {
-                sha = row["sha256"]
-            }
-            try db.execute(sql: """
-                INSERT OR REPLACE INTO analysis
-                (assetID, modificationDate, dHash, featurePrint, featurePrintElementCount, featurePrintRevision, sha256)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, arguments: [a.assetID, newMod, Int64(bitPattern: a.dHash), a.featurePrint.data,
-                                 a.featurePrint.elementCount, FeaturePrinter.revision, sha])
+        try dbQueue.write { db in try Self.upsert(db, a) }
+    }
+
+    /// Async variant of `upsert`.
+    public func upsertAsync(_ a: CachedAnalysis) async throws {
+        try await dbQueue.write { db in try Self.upsert(db, a) }
+    }
+
+    private static func upsert(_ db: Database, _ a: CachedAnalysis) throws {
+        let newMod = a.modificationDate?.timeIntervalSince1970
+        var sha = a.sha256
+        if sha == nil,
+           let row = try Row.fetchOne(db, sql: "SELECT modificationDate, sha256 FROM analysis WHERE assetID = ?",
+                                      arguments: [a.assetID]),
+           (row["modificationDate"] as Double?) == newMod {
+            sha = row["sha256"]
         }
+        try db.execute(sql: """
+            INSERT OR REPLACE INTO analysis
+            (assetID, modificationDate, dHash, featurePrint, featurePrintElementCount, featurePrintRevision, sha256)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, arguments: [a.assetID, newMod, Int64(bitPattern: a.dHash), a.featurePrint.data,
+                             a.featurePrint.elementCount, FeaturePrinter.revision, sha])
     }
 
     public func setChecksum(assetID: String, sha256: Data) throws {
         try dbQueue.write { db in
+            try db.execute(sql: "UPDATE analysis SET sha256 = ? WHERE assetID = ?", arguments: [sha256, assetID])
+        }
+    }
+
+    /// Async variant of `setChecksum`.
+    public func setChecksumAsync(assetID: String, sha256: Data) async throws {
+        try await dbQueue.write { db in
             try db.execute(sql: "UPDATE analysis SET sha256 = ? WHERE assetID = ?", arguments: [sha256, assetID])
         }
     }

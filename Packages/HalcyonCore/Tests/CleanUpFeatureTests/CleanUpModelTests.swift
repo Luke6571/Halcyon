@@ -31,7 +31,7 @@ final class CleanUpModelTests: XCTestCase {
                 .merging(extraThumbnails) { a, _ in a },
             deleteBehavior: deleteBehavior, authStatus: authStatus)
         let cache = try AnalysisCache(path: ":memory:")
-        let pipeline = AnalysisPipeline(library: lib, cache: cache, printer: FeaturePrinter())
+        let pipeline = AnalysisPipeline(library: lib, cache: cache, worker: VisionWorker())
         let model = CleanUpModel(library: lib, pipeline: pipeline, cache: cache)
         model.range = range
         return (model, lib, cache)
@@ -112,7 +112,7 @@ final class CleanUpModelTests: XCTestCase {
             assets: [info("k", offset: 0, size: 1000), info("d", offset: 1, size: 800, album: true)],
             thumbnails: ["k": p, "d": FixtureImages.jpegRoundTrip(p, quality: 0.8)])
         let cache = try AnalysisCache(path: ":memory:")
-        let m = CleanUpModel(library: lib, pipeline: AnalysisPipeline(library: lib, cache: cache, printer: FeaturePrinter()), cache: cache)
+        let m = CleanUpModel(library: lib, pipeline: AnalysisPipeline(library: lib, cache: cache, worker: VisionWorker()), cache: cache)
         m.range = range
         await m.analyse()
         XCTAssertEqual(m.suggestions.map(\.id), ["d"])
@@ -290,14 +290,16 @@ final class CleanUpModelTests: XCTestCase {
 
     func test_cancelThenReanalyseThenCancel_endsIdle() async throws {
         let (m, _, _) = try makeModel()
-        let first = Task { await m.analyse() }
-        await Task.yield()
-        m.cancelAnalysis()
-        let second = Task { await m.analyse() }
-        await Task.yield()
-        m.cancelAnalysis()
-        await first.value
-        await second.value
+        try await withTimeout(30) { @MainActor in
+            let first = Task { await m.analyse() }
+            await Task.yield()
+            m.cancelAnalysis()
+            let second = Task { await m.analyse() }
+            await Task.yield()
+            m.cancelAnalysis()
+            await first.value
+            await second.value
+        }
         XCTAssertEqual(m.state, .idle)
         XCTAssertTrue(m.suggestions.isEmpty)
         XCTAssertTrue(m.groups.isEmpty)
@@ -318,7 +320,7 @@ final class CleanUpModelTests: XCTestCase {
             thumbnails: ["early": FixtureImages.gradient(), "late": FixtureImages.checkerboard(),
                          "outside": FixtureImages.noisePattern(seed: 5)])
         let cache = try AnalysisCache(path: ":memory:")
-        let m = CleanUpModel(library: lib, pipeline: AnalysisPipeline(library: lib, cache: cache, printer: FeaturePrinter()), cache: cache)
+        let m = CleanUpModel(library: lib, pipeline: AnalysisPipeline(library: lib, cache: cache, worker: VisionWorker()), cache: cache)
         m.range = DateRange(start: at(day1, 12), end: at(day2, 8))
         await m.analyse()
         XCTAssertEqual(m.analyzedCount, 2)

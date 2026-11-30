@@ -38,6 +38,8 @@ public final class CleanUpModel {
     /// Ids that started ticked and were then toggled off by the user (the only keep labels we record).
     private var userRemoved: Set<String> = []
     private var task: Task<Void, Never>?
+    /// The most recently cancelled run, which may still be finishing; a new run waits for it.
+    private var draining: Task<Void, Never>?
     private var runID = 0
     private let library: any PhotoLibrary
     private let pipeline: AnalysisPipeline
@@ -163,6 +165,12 @@ public final class CleanUpModel {
         let endDay = cal.startOfDay(for: range.end)
         let end = cal.date(byAdding: .day, value: 1, to: endDay) ?? endDay
         let normalised = DateRange(start: start, end: max(start, end))
+        if let old = draining {
+            await old.value
+            if draining == old { draining = nil }
+            // Cancelled (or superseded) while waiting for the previous run to finish.
+            guard runID == id else { return }
+        }
         let pipeline = self.pipeline
         let allowNetworkPreviews = self.allowNetworkPreviews
         let run = Task { [self] in
@@ -198,7 +206,10 @@ public final class CleanUpModel {
 
     public func cancelAnalysis() {
         runID += 1
-        task?.cancel()
+        if let task {
+            task.cancel()
+            draining = task
+        }
         task = nil
         suggestions = []
         ticked = []
