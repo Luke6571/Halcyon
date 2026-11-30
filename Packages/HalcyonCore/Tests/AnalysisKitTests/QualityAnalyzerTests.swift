@@ -41,9 +41,13 @@ final class QualityAnalyzerTests: XCTestCase {
         XCTAssertEqual(s.eyesClosedCount, 0)
     }
 
-    func test_aesthetics_inRange() {
-        let s = analyzer.signals(for: FixtureImages.noisePattern())
-        if let a = s.aesthetics { XCTAssertTrue((-1.0...1.0).contains(a)) }
+    func test_aesthetics_inRange() throws {
+        for image in [FixtureImages.gradient(), FixtureImages.noisePattern()] {
+            let s = analyzer.signals(for: image)
+            let a = try XCTUnwrap(s.aesthetics, "aesthetics request produced no result")
+            XCTAssertTrue((-1.0...1.0).contains(a))
+            XCTAssertNotNil(s.isUtility)
+        }
     }
 
     func test_eyeOpenness_ratio() {
