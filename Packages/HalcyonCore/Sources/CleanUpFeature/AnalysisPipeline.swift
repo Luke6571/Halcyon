@@ -146,7 +146,7 @@ public actor AnalysisPipeline {
         guard let image else { return nil }
         let fp: FeaturePrint, hash: UInt64
         do {
-            (fp, hash) = try await worker.analyse(image)
+            (fp, hash, _) = try await worker.analyse(image)
         } catch is CancellationError {
             throw CancellationError()
         } catch {

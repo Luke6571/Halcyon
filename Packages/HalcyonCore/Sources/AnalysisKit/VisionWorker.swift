@@ -9,6 +9,7 @@ import Foundation
 public final class VisionWorker: Sendable {
     private let queue: OperationQueue
     private let printer = FeaturePrinter()
+    private let analyzer = QualityAnalyzer()
 
     public init(maxConcurrent: Int = 4) {
         let queue = OperationQueue()
@@ -18,22 +19,33 @@ public final class VisionWorker: Sendable {
         self.queue = queue
     }
 
-    /// Computes the feature print and dHash of `image`.
+    /// Computes the feature print, dHash and quality signals of `image`.
     ///
     /// Cancelling the calling task before the work has started throws `CancellationError`
     /// and the work never runs; once started, the work completes normally.
-    public func analyse(_ image: CGImage) async throws -> (featurePrint: FeaturePrint, dHash: UInt64) {
-        try Task.checkCancellation()
-        let job = Job()
+    public func analyse(_ image: CGImage) async throws -> (featurePrint: FeaturePrint, dHash: UInt64, quality: QualitySignals) {
         let printer = self.printer
+        let analyzer = self.analyzer
+        return try await run {
+            let fp = try printer.featurePrint(for: image)
+            return (featurePrint: fp, dHash: PerceptualHash.dHash(image), quality: analyzer.signals(for: image))
+        }
+    }
+
+    /// Computes only the quality signals of `image`. Same cancellation behaviour as `analyse`.
+    public func quality(_ image: CGImage) async throws -> QualitySignals {
+        let analyzer = self.analyzer
+        return try await run { analyzer.signals(for: image) }
+    }
+
+    private func run<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        let job = Job<T>()
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Output, any Error>) in
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, any Error>) in
                 let operation = BlockOperation {
                     guard let continuation = job.claimForRun() else { return }
-                    continuation.resume(with: Result {
-                        let fp = try printer.featurePrint(for: image)
-                        return (featurePrint: fp, dHash: PerceptualHash.dHash(image))
-                    })
+                    continuation.resume(with: Result { try work() })
                 }
                 if job.install(continuation, operation) {
                     queue.addOperation(operation)
@@ -44,11 +56,9 @@ public final class VisionWorker: Sendable {
         }
     }
 
-    typealias Output = (featurePrint: FeaturePrint, dHash: UInt64)
-
     /// Decides, under a lock, which side resumes the continuation: the operation (when it
     /// starts) or cancellation (only before the operation has started). Exactly one does.
-    private final class Job: @unchecked Sendable {
+    private final class Job<Output: Sendable>: @unchecked Sendable {
         private enum State {
             case idle
             case waiting(CheckedContinuation<Output, any Error>, Operation)

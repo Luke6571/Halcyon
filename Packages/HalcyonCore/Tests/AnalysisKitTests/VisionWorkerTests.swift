@@ -14,6 +14,17 @@ final class VisionWorkerTests: XCTestCase {
         XCTAssertEqual(out.dHash, PerceptualHash.dHash(image))
     }
 
+    func test_qualityMatchesAnalyzer() async throws {
+        let image = FixtureImages.noisePattern(seed: 1)
+        let worker = VisionWorker()
+        let expected = QualityAnalyzer().signals(for: image)
+        let out = try await worker.analyse(image)
+        XCTAssertEqual(out.quality.sharpness, expected.sharpness, accuracy: 1e-9)
+        let q = try await worker.quality(image)
+        XCTAssertEqual(q.sharpness, expected.sharpness, accuracy: 1e-9)
+        XCTAssertEqual(q.meanLuma, expected.meanLuma, accuracy: 1e-9)
+    }
+
     func test_manyConcurrentCalls_complete() async throws {
         let images = [FixtureImages.noisePattern(seed: 1), FixtureImages.checkerboard(), FixtureImages.gradient()]
         let worker = VisionWorker(maxConcurrent: 4)

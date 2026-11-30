@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -46,6 +47,20 @@ public enum FixtureImages {
             let n = noise[y * size + x]
             return (clamp(r + n), clamp(g + n), clamp(b + n))
         }
+    }
+
+    /// Uniform gray image (`gray` in 0...1).
+    public static func solid(gray: Double, size: Int = defaultSize) -> CGImage {
+        let v = UInt8(max(0, min(255, (gray * 255).rounded())))
+        return makeImage(width: size, height: size) { _, _ in (v, v, v) }
+    }
+
+    /// Gaussian blur with the given radius (pixels), edges clamped, same size as the input.
+    public static func blurred(_ image: CGImage, radius: Double) -> CGImage {
+        let input = CIImage(cgImage: image).clampedToExtent()
+        let blurred = input.applyingGaussianBlur(sigma: radius)
+        let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        return CIContext().createCGImage(blurred, from: rect)!
     }
 
     /// Redraws the image at a new size with high-quality interpolation.
