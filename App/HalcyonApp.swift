@@ -6,11 +6,14 @@ import HalcyonStore
 import LibraryKit
 import Recommender
 import TrainFeature
+import VideoCleanUpFeature
+import VideoKit
 
 @main
 struct HalcyonApp: App {
     private let library: any PhotoLibrary
     @State private var model: CleanUpModel
+    @State private var videos: VideoCleanUpModel
     @State private var train: TrainModel
 
     init() {
@@ -19,18 +22,21 @@ struct HalcyonApp: App {
         let embedder = Self.loadEmbedder()
         let preferences = PreferenceService(cache: cache)
         preferences.start()
-        let pipeline = AnalysisPipeline(library: library, cache: cache, worker: VisionWorker(embedder: embedder),
-                                          semantic: Self.loadSemanticClassifier(embedderID: embedder?.identifier))
+        let worker = VisionWorker(embedder: embedder)
+        let semantic = Self.loadSemanticClassifier(embedderID: embedder?.identifier)
+        let pipeline = AnalysisPipeline(library: library, cache: cache, worker: worker, semantic: semantic)
+        let videoPipeline = VideoPipeline(library: library, cache: cache, worker: worker, semantic: semantic)
         self.library = library
         _model = State(initialValue: CleanUpModel(library: library, pipeline: pipeline, cache: cache,
                                                   preferences: preferences))
+        _videos = State(initialValue: VideoCleanUpModel(library: library, pipeline: videoPipeline, cache: cache))
         _train = State(initialValue: TrainModel(library: library, cache: cache, preferences: preferences,
                                                 embedderID: embedder?.identifier))
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView(library: library, cleanUp: model, train: train)
+            RootView(library: library, cleanUp: model, videos: videos, train: train)
         }
     }
 

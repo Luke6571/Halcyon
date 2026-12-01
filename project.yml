@@ -62,3 +62,7 @@ targets:
         product: PreferenceKit
       - package: HalcyonCore
         product: TrainFeature
+      - package: HalcyonCore
+        product: VideoKit
+      - package: HalcyonCore
+        product: VideoCleanUpFeature

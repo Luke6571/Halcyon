@@ -115,6 +115,19 @@ public final class VideoCleanUpModel {
         return !isKept(s)
     }
 
+    /// Every video of the last run, in date order, with its current placement and signals.
+    public func diagnosticsRows() -> [VideoDiagnosticsRow] {
+        let byID = Dictionary(suggestions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let videos = largest.sorted { ($0.creationDate ?? .distantPast) < ($1.creationDate ?? .distantPast) }
+        return videos.enumerated().map { i, a in
+            let s = byID[a.id], sig = signalsByID[a.id]
+            return VideoDiagnosticsRow(
+                index: i + 1, asset: a, kind: s.map { Self.videoKindName($0.kind) } ?? "-", reason: s?.reason ?? "",
+                ticked: ticked.contains(a.id) && !(s.map(isKept) ?? false), signals: sig,
+                notCheckedInside: sig == nil || sig?.sampleIncomplete == true)
+        }
+    }
+
     // MARK: Labels and Kept
 
     /// Label writes are best-effort and snapshot-less: a failure must never block the user's action.

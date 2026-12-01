@@ -2,9 +2,11 @@ import SwiftUI
 import CleanUpFeature
 import LibraryKit
 import TrainFeature
+import VideoCleanUpFeature
 
 enum SidebarItem: String, CaseIterable, Identifiable {
     case cleanUp = "Clean Up"
+    case videos = "Videos"
     case library = "Library"
     case train = "Train"
     case settings = "Settings"
@@ -14,6 +16,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
     var systemImage: String {
         switch self {
         case .cleanUp: "sparkles"
+        case .videos: "video"
         case .library: "photo.on.rectangle"
         case .train: "graduationcap"
         case .settings: "gearshape"
@@ -24,6 +27,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
 struct RootView: View {
     let library: any PhotoLibrary
     let cleanUp: CleanUpModel
+    let videos: VideoCleanUpModel
     let train: TrainModel
     @AppStorage("downloadPreviews") private var downloadPreviews = true
     @State private var selection: SidebarItem? = .cleanUp
@@ -39,14 +43,19 @@ struct RootView: View {
             switch selection ?? .cleanUp {
             case .cleanUp:
                 CleanUpView(library: library, model: cleanUp)
+            case .videos:
+                VideosView(library: library, model: videos)
             case .library:
                 LibraryGridView(library: library)
             case .settings:
-                SettingsView(model: cleanUp, library: library)
+                SettingsView(model: cleanUp, videos: videos, library: library)
             case .train:
                 TrainView(library: library, model: train)
             }
         }
-        .onChange(of: downloadPreviews, initial: true) { _, on in cleanUp.allowNetworkPreviews = on }
+        .onChange(of: downloadPreviews, initial: true) { _, on in
+            cleanUp.allowNetworkPreviews = on
+            videos.allowNetworkPreviews = on
+        }
     }
 }

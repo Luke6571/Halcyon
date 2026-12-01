@@ -1,6 +1,7 @@
 import SwiftUI
 import CleanUpFeature
 import LibraryKit
+import VideoCleanUpFeature
 
 extension View {
     /// The confirmation shared by every "Reset kept photos…" entry point.
@@ -16,6 +17,7 @@ extension View {
 
 struct SettingsView: View {
     let model: CleanUpModel
+    let videos: VideoCleanUpModel
     let library: any PhotoLibrary
     @AppStorage("downloadPreviews") private var downloadPreviews = true
     @State private var confirmingReset = false
@@ -39,7 +41,7 @@ struct SettingsView: View {
             Section {
                 HStack {
                     Button("Export diagnostics…") { export() }
-                        .disabled(model.state != .results || exportProgress != nil)
+                        .disabled((model.state != .results && videos.state != .results) || exportProgress != nil)
                     if let p = exportProgress {
                         ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
                             .frame(maxWidth: 160)
@@ -52,7 +54,7 @@ struct SettingsView: View {
             } header: {
                 Text("Diagnostics")
             } footer: {
-                Text("Saves the last analysis (\(model.analyzedAssets.count) photos) as a spreadsheet of Halcyon's decisions and scores, plus small thumbnails, to a folder you choose. Use it to check why photos were or weren't suggested. Nothing is sent anywhere.")
+                Text("Saves the last analysis (\(model.analyzedAssets.count) photos, \(videos.largest.count) videos) as spreadsheets of Halcyon's decisions and scores (report.csv, videos.csv), plus small thumbnails, to a folder you choose. Use it to check why photos were or weren't suggested. Nothing is sent anywhere.")
             }
         }
         .formStyle(.grouped)
@@ -64,8 +66,8 @@ struct SettingsView: View {
         exportMessage = nil
         Task {
             do {
-                exportProgress = (0, model.analyzedAssets.count)
-                let folder = try await DiagnosticsExport.run(model: model, library: library, allowNetwork: downloadPreviews) {
+                exportProgress = (0, model.analyzedAssets.count + videos.largest.count)
+                let folder = try await DiagnosticsExport.run(model: model, videos: videos, library: library, allowNetwork: downloadPreviews) {
                     exportProgress = ($0, $1)
                 }
                 exportProgress = nil
