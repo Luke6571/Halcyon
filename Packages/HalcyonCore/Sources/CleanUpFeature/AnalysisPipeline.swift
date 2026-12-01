@@ -33,11 +33,14 @@ public struct AnalysisResult: Sendable {
     public let features: [String: [Float]]
     /// Generation of the preference snapshot used for this run, if any.
     public let preferenceGeneration: Int?
+    /// Every asset that was analysed, suggested or not (used by diagnostics export).
+    public let analyzedAssets: [AssetInfo]
 
     public init(suggestions: [Suggestion], unavailableCount: Int, analyzedCount: Int,
                 keepers: [String: AssetInfo] = [:], quality: [String: QualitySignals] = [:],
                 embeddings: [String: [Float]] = [:], features: [String: [Float]] = [:],
-                preferenceGeneration: Int? = nil) {
+                preferenceGeneration: Int? = nil, analyzedAssets: [AssetInfo] = []) {
+        self.analyzedAssets = analyzedAssets
         self.embeddings = embeddings
         self.features = features
         self.preferenceGeneration = preferenceGeneration
@@ -180,7 +183,8 @@ public actor AnalysisPipeline {
         return AnalysisResult(suggestions: suggestions, unavailableCount: unavailable,
                               analyzedCount: analyzed.count, keepers: keepers, quality: qualityByID,
                               embeddings: embeddingByID, features: featuresByID,
-                              preferenceGeneration: preference?.generation)
+                              preferenceGeneration: preference?.generation,
+                              analyzedAssets: analyzed.map(\.info))
     }
 
     private struct Fingerprint: Sendable {

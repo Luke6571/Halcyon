@@ -42,7 +42,7 @@ struct RootView: View {
             case .library:
                 LibraryGridView(library: library)
             case .settings:
-                SettingsView(model: cleanUp)
+                SettingsView(model: cleanUp, library: library)
             case .train:
                 TrainView(library: library, model: train)
             }

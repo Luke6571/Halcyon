@@ -743,6 +743,25 @@ final class CleanUpModelTests: XCTestCase {
         XCTAssertNil(m.noticeMessage)
     }
 
+    func test_diagnosticsRows_includeUnsuggestedPhotos() throws {
+        let (m, _, _) = try makeModel()
+        let b2 = info("b2", offset: 1001, size: 1500)
+        let c3 = info("c3", offset: 5, size: 900)
+        m.applyForTesting(AnalysisResult(suggestions: [clutter("b2", asset: b2)], unavailableCount: 0, analyzedCount: 2,
+                                         quality: ["c3": QualitySignals(sharpness: 0.01, meanLuma: 0.5, darkFraction: 0, brightFraction: 0)],
+                                         analyzedAssets: [b2, c3]))
+        let rows = m.diagnosticsRows()
+        XCTAssertEqual(rows.map(\.asset.id), ["c3", "b2"]) // date order
+        XCTAssertEqual(rows.map(\.tab), ["-", "To Delete"])
+        XCTAssertEqual(rows[1].kind, "clutter:dark")
+        XCTAssertEqual(rows[0].quality?.sharpness, 0.01)
+        let csv = CleanUpModel.diagnosticsCSV(rows)
+        let lines = csv.split(separator: "\n")
+        XCTAssertEqual(lines.count, 3)
+        XCTAssertTrue(lines[0].hasPrefix("index,date,tab,kind,reason"))
+        XCTAssertTrue(lines[2].contains("\"Very dark\""))
+    }
+
     func test_clutterSuggestion_bothAndSwapRefused() throws {
         let (m, _, _) = try makeModel()
         let b2 = info("b2", offset: 1001, size: 1500)

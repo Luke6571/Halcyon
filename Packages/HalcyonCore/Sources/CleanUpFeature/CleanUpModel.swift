@@ -70,6 +70,7 @@ public final class CleanUpModel {
     private let preferences: PreferenceService?
     /// assetID -> preference feature vector from the last analysis (label snapshots and learned scores).
     private var features: [String: [Float]] = [:]
+    func hasFeatures(_ assetID: String) -> Bool { features[assetID] != nil }
     /// Preference generation the last analysis is measured against. When Analyse ran before the first
     /// snapshot published, this is 1: the launch retrain (generation 1) reflects existing answers, not new ones.
     private var analysedGeneration: Int?
@@ -111,6 +112,8 @@ public final class CleanUpModel {
     public var visibleItems: [Suggestion] { items(tab, filter) }
 
     public func quality(for assetID: String) -> QualitySignals? { qualityByID[assetID] }
+    /// Every asset analysed in the last run (for diagnostics export).
+    public private(set) var analyzedAssets: [AssetInfo] = []
 
     /// The current preference model's P(remove) for an analysed photo; nil without a model or features.
     public func learnedScore(for assetID: String) -> Double? {
@@ -546,6 +549,7 @@ public final class CleanUpModel {
         keepers = result.keepers
         qualityByID = result.quality
         features = result.features
+        analyzedAssets = result.analyzedAssets
         analysedGeneration = preferences == nil ? nil : (result.preferenceGeneration ?? 1)
         filter = .all
         unavailableCount = result.unavailableCount

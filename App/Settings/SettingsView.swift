@@ -1,5 +1,6 @@
 import SwiftUI
 import CleanUpFeature
+import LibraryKit
 
 extension View {
     /// The confirmation shared by every "Reset kept photos…" entry point.
@@ -15,8 +16,11 @@ extension View {
 
 struct SettingsView: View {
     let model: CleanUpModel
+    let library: any PhotoLibrary
     @AppStorage("downloadPreviews") private var downloadPreviews = true
     @State private var confirmingReset = false
+    @State private var exportProgress: (done: Int, total: Int)?
+    @State private var exportMessage: String?
 
     var body: some View {
         Form {
@@ -32,9 +36,47 @@ struct SettingsView: View {
                 Text("Photos you chose to keep won't be suggested again until you reset them."
                      + (model.state == .results || model.state == .idle ? "" : " Available when no analysis or deletion is running."))
             }
+            Section {
+                HStack {
+                    Button("Export diagnostics…") { export() }
+                        .disabled(model.state != .results || exportProgress != nil)
+                    if let p = exportProgress {
+                        ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
+                            .frame(maxWidth: 160)
+                        Text("\(p.done) of \(p.total)").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                }
+                if let exportMessage {
+                    Text(exportMessage).font(.caption).foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Diagnostics")
+            } footer: {
+                Text("Saves the last analysis (\(model.analyzedAssets.count) photos) as a spreadsheet of Halcyon's decisions and scores, plus small thumbnails, to a folder you choose. Use it to check why photos were or weren't suggested. Nothing is sent anywhere.")
+            }
         }
         .formStyle(.grouped)
         .navigationTitle("Settings")
         .resetKeptConfirmation(isPresented: $confirmingReset, count: model.keptTotalCount) { model.resetKept() }
+    }
+
+    private func export() {
+        exportMessage = nil
+        Task {
+            do {
+                exportProgress = (0, model.analyzedAssets.count)
+                let folder = try await DiagnosticsExport.run(model: model, library: library, allowNetwork: downloadPreviews) {
+                    exportProgress = ($0, $1)
+                }
+                exportProgress = nil
+                if let folder {
+                    exportMessage = "Saved to \(folder.path)"
+                    NSWorkspace.shared.activateFileViewerSelecting([folder])
+                }
+            } catch {
+                exportProgress = nil
+                exportMessage = "Export failed: \(error.localizedDescription)"
+            }
+        }
     }
 }
