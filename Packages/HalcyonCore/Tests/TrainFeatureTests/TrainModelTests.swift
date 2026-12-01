@@ -196,6 +196,68 @@ final class TrainModelTests: XCTestCase {
         XCTAssertTrue(after.isEmpty)
     }
 
+    private func pairFixture() async throws -> (Fixture, AssetInfo, AssetInfo) {
+        let f = try await Fixture(assets: (0..<12).map { asset("a\($0)", minute: $0) })
+        await f.model.start()
+        for _ in 1...7 { await f.model.skip() }
+        guard case .card(.pair(let l, let r)) = f.model.state else { throw XCTSkip("expected pair") }
+        return (f, l, r)
+    }
+
+    func test_keepBoth_labelsBothKeep_noPairNoMarks() async throws {
+        let (f, l, r) = try await pairFixture()
+        await f.model.keepBoth()
+        let s = try await f.cache.trainingSinglesAsync()
+        XCTAssertEqual(Set(s.map(\.assetID)), [l.id, r.id])
+        XCTAssertEqual(s.map(\.isRemove), [false, false])
+        XCTAssertEqual(Set(s.map(\.source)), ["train"])
+        XCTAssertEqual(try f.cache.markedIDs(), [])
+        let pairs = try await f.cache.trainingPairsAsync()
+        XCTAssertTrue(pairs.isEmpty)
+        if case .card(.pair(let l2, let r2)) = f.model.state { XCTAssertNotEqual(Set([l2.id, r2.id]), [l.id, r.id]) }
+    }
+
+    func test_removeBoth_labelsAndMarksBoth() async throws {
+        let (f, l, r) = try await pairFixture()
+        await f.model.removeBoth()
+        let s = try await f.cache.trainingSinglesAsync()
+        XCTAssertEqual(Set(s.map(\.assetID)), [l.id, r.id])
+        XCTAssertEqual(s.map(\.isRemove), [true, true])
+        XCTAssertEqual(Set(try f.cache.markedIDs()), [l.id, r.id])
+        XCTAssertEqual(f.model.markedCount, 2)
+        let pairs = try await f.cache.trainingPairsAsync()
+        XCTAssertTrue(pairs.isEmpty)
+    }
+
+    func test_removeBoth_undo_restoresPairCard() async throws {
+        let (f, l, r) = try await pairFixture()
+        await f.model.removeBoth()
+        await f.model.undo()
+        XCTAssertEqual(try f.cache.markedIDs(), [])
+        XCTAssertEqual(f.model.markedCount, 0)
+        let s = try await f.cache.trainingSinglesAsync()
+        XCTAssertTrue(s.isEmpty)
+        XCTAssertEqual(f.model.state, .card(.pair(l, r)))
+    }
+
+    func test_removeBoth_favouritedSince_notMarked() async throws {
+        let (f, l, r) = try await pairFixture()
+        await f.library.replace(asset(l.id, minute: Int(l.creationDate!.timeIntervalSince(t0) / 60), favourite: true))
+        await f.model.removeBoth()
+        XCTAssertEqual(try f.cache.markedIDs(), [r.id])
+        XCTAssertEqual(f.model.noticeMessage, "Favourite — Halcyon won't remove it")
+    }
+
+    func test_bothAnswers_ignoredOnSingleCard() async throws {
+        let f = try await Fixture(assets: spread(3))
+        await f.model.start()
+        await f.model.removeBoth()
+        await f.model.keepBoth()
+        let s = try await f.cache.trainingSinglesAsync()
+        XCTAssertTrue(s.isEmpty)
+        XCTAssertEqual(try f.cache.markedIDs(), [])
+    }
+
     func test_statusText_stages() async throws {
         let f = try await Fixture(assets: spread(1))
         let m = f.model

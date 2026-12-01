@@ -52,12 +52,19 @@ public final class TrainModel {
 
     private struct Action {
         enum Kind {
-            case single(labelID: Int64, marked: Bool)
+            /// Keep/remove labels from a single card or a "keep both" / "delete both" pair answer.
+            case labels([RecordedLabel])
             case pair(winnerID: String, loserID: String)
         }
         let kind: Kind
         let card: TrainCard
         let candidates: [Candidate]
+    }
+
+    private struct RecordedLabel {
+        let labelID: Int64
+        let assetID: String
+        let marked: Bool
     }
 
     static let poolSize = 200
@@ -120,36 +127,68 @@ public final class TrainModel {
 
     private func answerSingle(remove: Bool) async {
         guard !isBusy, case .card(.single(let asset)) = state, let c = current.first else { return }
+        await answer(card: .single(asset), candidates: [c], remove: remove)
+    }
+
+    /// Pair card: both photos are worth keeping. Records a keep answer for each; no "better" preference.
+    public func keepBoth() async { await answerBoth(remove: false) }
+
+    /// Pair card: neither photo is worth keeping. Records a remove answer for each and marks both.
+    public func removeBoth() async { await answerBoth(remove: true) }
+
+    private func answerBoth(remove: Bool) async {
+        guard !isBusy, case .card(.pair(let l, let r)) = state, current.count == 2 else { return }
+        await answer(card: .pair(l, r), candidates: current, remove: remove)
+    }
+
+    /// Labels every candidate keep or remove; a remove also marks it unless it is (now) a favourite.
+    /// All-or-nothing: if any write fails, the ones already made are rolled back.
+    private func answer(card: TrainCard, candidates: [Candidate], remove: Bool) async {
         isBusy = true
         defer { isBusy = false }
         noticeMessage = nil
         let cache = self.cache
+        var recorded: [RecordedLabel] = []
+        var sawFavourite = false
         do {
-            let labelID = try await cache.recordLabelAsync(
-                assetID: asset.id, isRemove: remove, source: PreferenceSources.train,
-                features: FeatureSnapshot(version: PreferenceFeatures.version, values: c.features))
-            var marked = false
-            if remove {
-                // Re-check live: the photo may have been favourited since the card was loaded.
-                let live = (try? await library.assets(withIDs: [asset.id]))?.first
-                if asset.isFavorite || live?.isFavorite == true {
-                    noticeMessage = "Favourite — Halcyon won't remove it"
-                } else if live != nil {
-                    do {
-                        try await cache.markAsync(asset.id)
-                        marked = true
-                    } catch {
-                        // Don't leave a label that undo can't reach.
-                        try? await cache.deleteLabelAsync(id: labelID)
-                        throw error
+            // Re-check live: a photo may have been favourited since the card was loaded.
+            let live: [String: AssetInfo]? = remove
+                ? (try? await library.assets(withIDs: candidates.map(\.asset.id)))
+                    .map { Dictionary($0.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
+                : nil
+            for c in candidates {
+                let labelID = try await cache.recordLabelAsync(
+                    assetID: c.asset.id, isRemove: remove, source: PreferenceSources.train,
+                    features: FeatureSnapshot(version: PreferenceFeatures.version, values: c.features))
+                var marked = false
+                if remove {
+                    let now = live?[c.asset.id]
+                    if c.asset.isFavorite || now?.isFavorite == true {
+                        sawFavourite = true
+                    } else if now != nil {
+                        do {
+                            try await cache.markAsync(c.asset.id)
+                            marked = true
+                        } catch {
+                            // Don't leave a label that undo can't reach.
+                            try? await cache.deleteLabelAsync(id: labelID)
+                            throw error
+                        }
                     }
                 }
+                recorded.append(RecordedLabel(labelID: labelID, assetID: c.asset.id, marked: marked))
             }
-            push(Action(kind: .single(labelID: labelID, marked: marked), card: .single(asset), candidates: [c]))
         } catch {
+            for r in recorded {
+                try? await cache.deleteLabelAsync(id: r.labelID)
+                if r.marked { try? await cache.unmarkAsync(r.assetID) }
+            }
             noticeMessage = "Couldn't save that answer."
+            await refreshMarked()
             return
         }
+        if sawFavourite { noticeMessage = "Favourite — Halcyon won't remove it" }
+        push(Action(kind: .labels(recorded), card: card, candidates: candidates))
         await refreshMarked()
         await nextCard()
     }
@@ -195,9 +234,11 @@ public final class TrainModel {
         let cache = self.cache
         do {
             switch action.kind {
-            case .single(let labelID, let marked):
-                try await cache.deleteLabelAsync(id: labelID)
-                if marked, case .single(let a) = action.card { try await cache.unmarkAsync(a.id) }
+            case .labels(let labels):
+                for l in labels {
+                    try await cache.deleteLabelAsync(id: l.labelID)
+                    if l.marked { try await cache.unmarkAsync(l.assetID) }
+                }
             case .pair(let w, let l):
                 try await cache.deletePairAsync(winnerID: w, loserID: l, source: PreferenceSources.trainPair)
             }

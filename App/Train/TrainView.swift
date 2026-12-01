@@ -36,8 +36,8 @@ struct TrainView: View {
         .onAppear { focused = true }
         .onKeyPress(.leftArrow) { act(.left) }
         .onKeyPress(.rightArrow) { act(.right) }
-        .onKeyPress(characters: ["d", "D"]) { _ in singleOnly(.left) }
-        .onKeyPress(characters: ["k", "K"]) { _ in singleOnly(.right) }
+        .onKeyPress(characters: ["d", "D"]) { _ in act(isPair ? .removeBoth : .left) }
+        .onKeyPress(characters: ["k", "K"]) { _ in act(isPair ? .keepBoth : .right) }
         .onKeyPress(.space) { act(.skip) }
         .background {
             // ⌘Z works while the card has focus.
@@ -160,10 +160,20 @@ struct TrainView: View {
     // MARK: Footer
 
     private var footer: some View {
-        HStack {
-            Text(isPair ? "← left is better · → right is better · Space skip"
+        HStack(spacing: 16) {
+            if isPair {
+                Button(role: .destructive) { perform(.removeBoth) } label: { Label("Delete both", systemImage: "trash") }
+                    .help("Neither is worth keeping: mark both for removal (D)")
+                    .disabled(leaving)
+            }
+            Text(isPair ? "← left is better · → right is better · D delete both · K keep both · Space skip · ⌘Z undo"
                         : "← remove · → keep · Space skip · ⌘Z undo")
                 .font(.callout).foregroundStyle(.secondary)
+            if isPair {
+                Button { perform(.keepBoth) } label: { Label("Keep both", systemImage: "checkmark.circle") }
+                    .help("Both are worth keeping (K)")
+                    .disabled(leaving)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
@@ -177,11 +187,7 @@ struct TrainView: View {
 
     // MARK: Actions
 
-    private enum Answer { case left, right, skip }
-
-    private func singleOnly(_ a: Answer) -> KeyPress.Result {
-        isPair ? .ignored : act(a)
-    }
+    private enum Answer { case left, right, skip, keepBoth, removeBoth }
 
     private func act(_ a: Answer) -> KeyPress.Result {
         guard case .card = model.state, !leaving else { return .ignored }
@@ -197,6 +203,8 @@ struct TrainView: View {
         Task {
             switch (a, card) {
             case (.skip, _): await model.skip()
+            case (.keepBoth, _): await model.keepBoth()
+            case (.removeBoth, _): await model.removeBoth()
             case (.left, .single): await model.answerRemove()
             case (.right, .single): await model.answerKeep()
             case (.left, .pair): await model.choose(left: true)
