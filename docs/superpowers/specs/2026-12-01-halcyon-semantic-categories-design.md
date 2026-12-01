@@ -95,7 +95,7 @@ Everything else starts in Maybe until the habit rule in goal 3 promotes it. Food
 
   A semantic match replaces Apple's generic "utility" with a precise reason.
 - **Reasons:** for example "Photo of a screen", "Receipt", "Saved image (wallpaper, meme, graphic)", "Food photo", "Plain surface", "Scenery shot". Each may add " · in an album", " · you usually remove these" or " · blurry".
-- **Filter bar** (fixed width, as now): All · Duplicates · Screens & screenshots · Documents · Saved images · Food & scenery · Blurry & dark · Other.
+- **Filter bar** (fixed width, as now): All · Duplicates · Screens · Documents · Saved images · Food & scenery · Blurry & dark · Other.
 - **Habit rule:**
   - Computed when Analyse runs, from the latest label per photo, counted by each labelled photo's semantic category.
   - The category of a labelled photo is computed from its stored snapshot's embedding, the first 512 values.
@@ -136,7 +136,7 @@ macOS 15+, Swift 6, all scoring on the device, no new runtime downloads, the exi
 
    | Filter | Categories |
    |---|---|
-   | Screens & screenshots | screenshot, screen |
+   | Screens | screenshot, screen |
    | Documents | receipt, document, whiteboard/note, ticket/sign, utility |
    | Saved images | saved image |
    | Food & scenery | food, scenery |
