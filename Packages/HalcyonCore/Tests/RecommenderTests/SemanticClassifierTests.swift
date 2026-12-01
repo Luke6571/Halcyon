@@ -27,6 +27,19 @@ final class SemanticClassifierTests: XCTestCase {
         return v
     }
 
+    func test_classify_exposesPlainProbability_evenWhenNotTop() throws {
+        let p = SemanticPrompts(embedderID: id, promptVersion: 1, temperature: 100, prompts: [
+            .init(category: "screen", text: "s", vector: axis(0)),
+            .init(category: "normal", text: "n", vector: axis(1)),
+            .init(category: "plainSurface", text: "p", vector: axis(2)),
+        ])
+        let c = try XCTUnwrap(SemanticClassifier(prompts: p, embedderID: id))
+        // logits 4, 0, 1 -> screen wins, plain = e^1 / (e^4 + e^0 + e^1)
+        let m = try XCTUnwrap(c.classify(emb(4, 0, 1)))
+        XCTAssertEqual(m.category, .screen)
+        XCTAssertEqual(m.plainProbability, Double(exp(1.0) / (exp(4.0) + 1 + exp(1.0))), accuracy: 1e-4)
+    }
+
     func test_classify_picksTopCategory_aboveHalf() throws {
         let c = try XCTUnwrap(SemanticClassifier(prompts: prompts(), embedderID: id))
         // logits 4, 0, 0 -> p(screen) = e^4 / (e^4 + 2) ~ 0.965

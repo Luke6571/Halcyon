@@ -78,6 +78,15 @@ enum Schema {
             // The "latest label per asset" subquery otherwise scans `labels` once per row.
             try db.execute(sql: "CREATE INDEX labels_asset_created ON labels(assetID, createdAt, id)")
         }
+        m.registerMigration("v6") { db in
+            try db.create(table: "videoAnalysis") { t in
+                t.primaryKey("assetID", .text)
+                t.column("modificationDate", .double)
+                t.column("revision", .integer).notNull()
+                t.column("signals", .blob).notNull()  // JSON of VideoKit.VideoSignals
+                t.column("createdAt", .double).notNull()
+            }
+        }
         return m
     }
 }

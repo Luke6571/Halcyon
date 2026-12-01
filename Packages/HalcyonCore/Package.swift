@@ -10,6 +10,7 @@ let package = Package(
         .library(name: "AnalysisKit", targets: ["AnalysisKit"]),
         .library(name: "HalcyonStore", targets: ["HalcyonStore"]),
         .library(name: "Recommender", targets: ["Recommender"]),
+        .library(name: "VideoKit", targets: ["VideoKit"]),
         .library(name: "CleanUpFeature", targets: ["CleanUpFeature"]),
         .library(name: "PreferenceKit", targets: ["PreferenceKit"]),
         .library(name: "TrainFeature", targets: ["TrainFeature"]),
@@ -26,6 +27,7 @@ let package = Package(
             .product(name: "GRDB", package: "GRDB.swift"),
         ]),
         .target(name: "Recommender", dependencies: ["AnalysisKit", "LibraryKit"]),
+        .target(name: "VideoKit", dependencies: ["AnalysisKit", "LibraryKit", "HalcyonStore", "Recommender"]),
         .target(name: "PreferenceKit", dependencies: ["AnalysisKit", "LibraryKit", "HalcyonStore"]),
         .target(name: "CleanUpFeature", dependencies: [
             "LibraryKit", "AnalysisKit", "HalcyonStore", "Recommender", "PreferenceKit",
@@ -35,8 +37,12 @@ let package = Package(
         ]),
         .testTarget(name: "LibraryKitTests", dependencies: ["LibraryKit", "LibraryKitTesting", "TestSupport"]),
         .testTarget(name: "HalcyonStoreTests", dependencies: [
-            "HalcyonStore", "AnalysisKit",
+            "HalcyonStore", "AnalysisKit", "VideoKit",
             .product(name: "GRDB", package: "GRDB.swift"),
+        ]),
+        .testTarget(name: "VideoKitTests", dependencies: [
+            "VideoKit", "AnalysisKit", "LibraryKit", "HalcyonStore", "Recommender",
+            "TestSupport", "LibraryKitTesting",
         ]),
         .target(name: "TestSupport", path: "Sources/TestSupport"),
         .testTarget(name: "AnalysisKitTests", dependencies: ["AnalysisKit", "TestSupport"]),

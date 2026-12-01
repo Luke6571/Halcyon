@@ -40,9 +40,12 @@ public struct SemanticMatch: Sendable, Hashable {
     public let category: SemanticCategory?
     public let probability: Double
     public let blackProbability: Double
+    /// Probability of `.plainSurface` regardless of whether it is the top category.
+    public let plainProbability: Double
 
-    public init(category: SemanticCategory?, probability: Double, blackProbability: Double) {
-        self.category = category; self.probability = probability; self.blackProbability = blackProbability
+    public init(category: SemanticCategory?, probability: Double, blackProbability: Double, plainProbability: Double = 0) {
+        self.category = category; self.probability = probability
+        self.blackProbability = blackProbability; self.plainProbability = plainProbability
     }
 }
 
@@ -79,11 +82,12 @@ public struct SemanticClassifier: Sendable {
         var perCategory: [SemanticCategory: Double] = [:]
         for (c, e) in zip(categories, exps) { perCategory[c, default: 0] += e / total }
         let black = perCategory[.black] ?? 0
+        let plain = perCategory[.plainSurface] ?? 0
         let best = perCategory.filter { $0.key != .normal && $0.key != .black }
             .max { $0.value < $1.value }
         if let best, best.value >= QualityThresholds.semanticMaybe {
-            return SemanticMatch(category: best.key, probability: best.value, blackProbability: black)
+            return SemanticMatch(category: best.key, probability: best.value, blackProbability: black, plainProbability: plain)
         }
-        return SemanticMatch(category: nil, probability: best?.value ?? 0, blackProbability: black)
+        return SemanticMatch(category: nil, probability: best?.value ?? 0, blackProbability: black, plainProbability: plain)
     }
 }

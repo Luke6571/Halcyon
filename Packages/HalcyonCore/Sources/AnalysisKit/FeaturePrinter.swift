@@ -31,7 +31,7 @@ public struct NearSimilarity: Sendable, Hashable {
 
 /// A Vision feature print stored as raw Float32 elements, so it can be persisted
 /// (e.g. as a SQLite blob) and compared later without the original observation.
-public struct FeaturePrint: Sendable, Hashable {
+public struct FeaturePrint: Sendable, Hashable, Codable {
     public let data: Data
     public let elementCount: Int
 
