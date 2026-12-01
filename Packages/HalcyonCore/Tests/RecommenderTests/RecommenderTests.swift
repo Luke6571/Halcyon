@@ -101,7 +101,7 @@ final class RecommenderTests: XCTestCase {
         let g = DuplicateGroup(kind: .near, members: [asset("a"), asset("b"), asset("c"), asset("d", album: true)])
         let sims: [String: NearSimilarity] = [
             "b": NearSimilarity(distance: 0.30, hamming: 2),   // distance over the tight bound
-            "c": NearSimilarity(distance: 0.10, hamming: 7),   // hamming over the tight bound
+            "c": NearSimilarity(distance: 0.10, hamming: 9),   // hamming over the tight bound
             "d": NearSimilarity(distance: 0.35, hamming: 12),  // at the loose bound, in an album
         ]
         let s = Recommender.suggestions(for: [g]) { _, m in sims[m] }
@@ -121,6 +121,17 @@ final class RecommenderTests: XCTestCase {
         XCTAssertTrue(s.allSatisfy(\.startsTicked))
         XCTAssertEqual(s[0].reason, "Near-duplicate · lower resolution than the kept copy")
         XCTAssertEqual(s[1].reason, "Near-duplicate of a photo you're keeping")
+    }
+
+    func test_nearAutoTickBound_loosened() {
+        let g = DuplicateGroup(kind: .near, members: [asset("a"), asset("b"), asset("c")])
+        let sims: [String: NearSimilarity] = [
+            "b": NearSimilarity(distance: 0.25, hamming: 8),   // at the tick bound: ticked
+            "c": NearSimilarity(distance: 0.26, hamming: 8),   // just past it: Maybe
+        ]
+        let s = Recommender.suggestions(for: [g]) { _, m in sims[m] }
+        XCTAssertEqual(s.first { $0.id == "b" }?.startsTicked, true)
+        XCTAssertEqual(s.first { $0.id == "c" }?.startsTicked, false)
     }
 
     func test_exactGroup_ignoresSimilarity() {

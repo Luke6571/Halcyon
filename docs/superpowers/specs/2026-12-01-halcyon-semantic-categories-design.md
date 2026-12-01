@@ -146,3 +146,16 @@ macOS 15+, Swift 6, all scoring on the device, no new runtime downloads, the exi
    | Duplicates | duplicates |
 
    That is 9 filters, so the bar scrolls sideways on narrow windows, as it does now.
+
+## More to Delete (2026-12-01, user request)
+The user asked for more photos to start in To Delete. Favourites are still never suggested, album photos are never ticked, a face in the photo keeps it in Maybe, and a learned "you often keep these" still unticks.
+- Photo of a screen: ticked at ≥ 0.70 (was 0.85).
+- Plain surface: ticked at ≥ 0.70 with quality score < 0.3 (was 0.85 and < 0).
+- Saved image: ticked at ≥ 0.70 (was always Maybe).
+- Food: ticked when quality score < 0 (Maybe below 0.3, as before).
+- Scenery: ticked when quality score ≤ −0.3 (Maybe below 0, as before).
+- Blurry: ticked when quality score ≤ −0.6. Low quality: ticked at ≤ −0.6.
+- Near-duplicates: ticked within feature distance 0.25 and dHash 8 (was 0.20 / 6).
+- Habit rule: 5 removes and at most 30% kept (was 8 and 20%).
+- Learned suggestions: Maybe at p ≥ 0.65, ticked at p ≥ 0.85 when qualified (was 0.75 / 0.90).
+Unchanged: receipts, documents, notes, tickets and screenshots stay Maybe; the dark, accidental and very-blurry rules.

@@ -112,8 +112,8 @@ final class AnalysisPipelineTests: XCTestCase {
         XCTAssertEqual(net, ["a": 1])
     }
 
-    func test_loosePair_suggestedUnticked_endToEnd() async throws {
-        // seed 2 at JPEG q0.5 measures ~0.21: within the grouping bound, outside the auto-tick bound.
+    func test_jpegCopyAtPoint21_autoTicked_endToEnd() async throws {
+        // seed 2 at JPEG q0.5 measures ~0.21: inside the auto-tick bound (0.25) since "more to Delete".
         let photo = FixtureImages.noisePattern(seed: 2)
         let lib = FakePhotoLibrary(
             assets: [info("a", offset: 0, size: 1000), info("b", offset: 1, size: 800)],
@@ -121,8 +121,8 @@ final class AnalysisPipelineTests: XCTestCase {
         let result = try await pipeline(lib).run(range: range, allowNetworkPreviews: true) { _ in }
         let dups = duplicates(result)
         XCTAssertEqual(dups.map(\.id), ["b"])
-        XCTAssertTrue(dups.first?.reason.hasPrefix("Similar") ?? false, dups.first?.reason ?? "")
-        XCTAssertEqual(dups.first?.startsTicked, false)
+        XCTAssertTrue(dups.first?.reason.hasPrefix("Near-duplicate") ?? false, dups.first?.reason ?? "")
+        XCTAssertEqual(dups.first?.startsTicked, true)
     }
 
     func test_blackFrame_isTickedDarkClutter() async throws {

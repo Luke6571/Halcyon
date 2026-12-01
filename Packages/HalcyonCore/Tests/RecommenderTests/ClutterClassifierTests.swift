@@ -35,6 +35,17 @@ final class ClutterClassifierTests: XCTestCase {
     func test_utility() { check(q(util: true), .utility, "Looks like a utility photo (receipt, document, note)", false) }
     func test_blurry() { check(q(sharp: 0.001), .blurry, "Blurry", false) }
     func test_lowQuality() { check(q(aes: -0.4), .lowQuality, "Low quality", false) }
+    func test_lowQuality_tickedWhenVeryLowNoFaces() {
+        check(q(aes: -0.6), .lowQuality, "Low quality", true)
+        check(q(aes: -0.5999), .lowQuality, "Low quality", false)
+        check(q(aes: -0.8, faces: 1), .lowQuality, "Low quality", false)
+    }
+    func test_blurry_tickedWhenAlsoLowQualityNoFaces() {
+        check(q(sharp: 0.001, aes: -0.6), .blurry, "Blurry", true)
+        check(q(sharp: 0.001, aes: -0.5999), .blurry, "Blurry", false)
+        check(q(sharp: 0.001, aes: -0.8, faces: 2), .blurry, "Blurry", false)
+        check(q(sharp: 0.001, aes: nil), .blurry, "Blurry", false)
+    }
     func test_normal_notClutter() { XCTAssertNil(ClutterClassifier.classify(asset("a"), q(aes: 0.2))) }
 
     func test_darkModeScreenshot_isScreenshotNotDark() {
@@ -91,11 +102,11 @@ final class ClutterClassifierTests: XCTestCase {
     }
     func test_accidental_darkBoundary() {
         check(q(luma: 0.079, aes: -0.6), .accidental, "Looks like an accidental shot", true)
-        check(q(luma: 0.08, aes: -0.6), .lowQuality, "Low quality", false)
+        check(q(luma: 0.08, aes: -0.6), .lowQuality, "Low quality", true)  // ticked as very low quality
     }
     func test_accidental_notUsingBlurrySharpness() {
         // sharpness between veryBlurry and blurry thresholds, normal luma: not accidental.
-        check(q(sharp: 0.001, aes: -0.9), .blurry, "Blurry", false)
+        check(q(sharp: 0.001, aes: -0.9), .blurry, "Blurry", true)
     }
     func test_fireworks_notDark() {
         let c = ClutterClassifier.classify(asset("a"), q(luma: 0.03, dark: 0.95, bright: 0.01))
@@ -127,23 +138,35 @@ final class ClutterClassifierTests: XCTestCase {
     func test_screen_tickedWhenStrongNoFaces() {
         checkSem(q(), sem(.screen, 0.9), .screen, "Photo of a screen", true)
         checkSem(q(faces: 1), sem(.screen, 0.9), .screen, "Photo of a screen", false)
-        checkSem(q(), sem(.screen, 0.7), .screen, "Photo of a screen", false)
+        checkSem(q(), sem(.screen, 0.7), .screen, "Photo of a screen", true)
+        checkSem(q(), sem(.screen, 0.6), .screen, "Photo of a screen", false)
     }
     func test_plainSurface_tickNeedsLowAesthetics() {
         checkSem(q(aes: -0.2), sem(.plainSurface, 0.9), .plainSurface, "Plain surface", true)
-        checkSem(q(aes: 0.2), sem(.plainSurface, 0.9), .plainSurface, "Plain surface", false)
+        checkSem(q(aes: 0.2), sem(.plainSurface, 0.9), .plainSurface, "Plain surface", true)
+        checkSem(q(aes: 0.3), sem(.plainSurface, 0.9), .plainSurface, "Plain surface", false)
         checkSem(q(), sem(.plainSurface, 0.9), .plainSurface, "Plain surface", false)
         checkSem(q(aes: -0.2, faces: 1), sem(.plainSurface, 0.9), .plainSurface, "Plain surface", false)
-        checkSem(q(aes: -0.2), sem(.plainSurface, 0.7), .plainSurface, "Plain surface", false)
+        checkSem(q(aes: -0.2), sem(.plainSurface, 0.7), .plainSurface, "Plain surface", true)
+        checkSem(q(aes: -0.2), sem(.plainSurface, 0.6), .plainSurface, "Plain surface", false)
     }
     func test_food_onlyWhenMediocre() {
         checkSem(q(aes: 0.5), sem(.food, 0.8), nil)
         checkSem(q(), sem(.food, 0.8), nil)
         checkSem(q(aes: 0.1), sem(.food, 0.8), .food, "Food photo", false)
+        checkSem(q(aes: -0.1), sem(.food, 0.8), .food, "Food photo", true)
+        checkSem(q(aes: -0.1, faces: 1), sem(.food, 0.8), .food, "Food photo", false)
     }
     func test_scenery_onlyWhenBelowZero() {
         checkSem(q(aes: 0.1), sem(.scenery, 0.8), nil)
         checkSem(q(aes: -0.1), sem(.scenery, 0.8), .scenery, "Scenery shot", false)
+        checkSem(q(aes: -0.3), sem(.scenery, 0.8), .scenery, "Scenery shot", true)
+        checkSem(q(aes: -0.4, faces: 1), sem(.scenery, 0.8), .scenery, "Scenery shot", false)
+    }
+    func test_savedImage_tickedWhenStrongNoFaces() {
+        checkSem(q(), sem(.savedImage, 0.7), .savedImage, "Saved image (wallpaper, meme, graphic)", true)
+        checkSem(q(), sem(.savedImage, 0.6999), .savedImage, "Saved image (wallpaper, meme, graphic)", false)
+        checkSem(q(faces: 1), sem(.savedImage, 0.9), .savedImage, "Saved image (wallpaper, meme, graphic)", false)
     }
     func test_otherCategories_reasonsAndMaybe() {
         checkSem(q(), sem(.receipt, 0.6), .receipt, "Receipt")
@@ -169,9 +192,9 @@ final class ClutterClassifierTests: XCTestCase {
     func test_boundary_blackAtExactlyPointEight() {
         checkSem(q(luma: 0.10), sem(nil, 0, black: 0.80), .dark, "Almost completely black", true)
     }
-    func test_boundary_screenTickAtExactly085() {
-        checkSem(q(), sem(.screen, 0.85), .screen, "Photo of a screen", true)
-        checkSem(q(), sem(.screen, 0.8499), .screen, "Photo of a screen", false)
+    func test_boundary_screenTickAtExactly070() {
+        checkSem(q(), sem(.screen, 0.70), .screen, "Photo of a screen", true)
+        checkSem(q(), sem(.screen, 0.6999), .screen, "Photo of a screen", false)
     }
     func test_boundary_semanticMaybeAtExactlyHalf() {
         checkSem(q(), sem(.receipt, 0.50), .receipt, "Receipt", false)

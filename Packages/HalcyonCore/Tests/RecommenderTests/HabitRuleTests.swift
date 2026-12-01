@@ -10,9 +10,9 @@ final class HabitRuleTests: XCTestCase {
     }
 
     func test_habits_needEightRemovesAndLowKeepRatio() {
-        XCTAssertEqual(HabitRule.habits(labels(.food, removed: 8, kept: 2)), [.food])
-        XCTAssertEqual(HabitRule.habits(labels(.food, removed: 7, kept: 0)), [])
-        XCTAssertEqual(HabitRule.habits(labels(.food, removed: 8, kept: 3)), [])
+        XCTAssertEqual(HabitRule.habits(labels(.food, removed: 5, kept: 2)), [.food])
+        XCTAssertEqual(HabitRule.habits(labels(.food, removed: 4, kept: 0)), [])
+        XCTAssertEqual(HabitRule.habits(labels(.food, removed: 5, kept: 3)), [])
         XCTAssertEqual(HabitRule.habits(labels(nil, removed: 20, kept: 0)), [])
     }
 

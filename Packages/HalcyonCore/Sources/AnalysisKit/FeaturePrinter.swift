@@ -11,9 +11,9 @@ public enum Thresholds {
     public static let dHashPrefilter = 12
     /// A near-duplicate member starts ticked only when its direct feature-print distance to the
     /// keeper is at most this value (and its dHash Hamming distance at most `autoTickHamming`).
-    public static let autoTickDistance: Float = 0.20
+    public static let autoTickDistance: Float = 0.25
     /// Maximum dHash Hamming distance to the keeper for a near-duplicate member to start ticked.
-    public static let autoTickHamming = 6
+    public static let autoTickHamming = 8
 }
 
 /// Direct similarity between two analysed images.

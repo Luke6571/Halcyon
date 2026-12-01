@@ -29,8 +29,13 @@ public enum ClutterClassifier {
         if q.isUtility == true {
             return (.utility, "Looks like a utility photo (receipt, document, note)", false)
         }
-        if q.sharpness < T.blurrySharpness { return (.blurry, "Blurry", false) }
-        if let a = q.aesthetics, a < T.lowQualityAesthetics { return (.lowQuality, "Low quality", false) }
+        if q.sharpness < T.blurrySharpness {
+            let ticked = q.faceCount == 0 && (q.aesthetics.map { $0 <= T.blurryTickAesthetics } ?? false)
+            return (.blurry, "Blurry", ticked)
+        }
+        if let a = q.aesthetics, a < T.lowQualityAesthetics {
+            return (.lowQuality, "Low quality", a <= T.lowQualityTickAesthetics && q.faceCount == 0)
+        }
         return nil
     }
 
@@ -48,15 +53,16 @@ public enum ClutterClassifier {
             return (.plainSurface, "Plain surface", ticked)
         case .food:
             guard let a = q.aesthetics, a < T.foodMaxAesthetics else { return nil }
-            return (.food, "Food photo", false)
+            return (.food, "Food photo", a < T.foodTickAesthetics && q.faceCount == 0)
         case .scenery:
             guard let a = q.aesthetics, a < T.sceneryMaxAesthetics else { return nil }
-            return (.scenery, "Scenery shot", false)
+            return (.scenery, "Scenery shot", a <= T.sceneryTickAesthetics && q.faceCount == 0)
         case .receipt: return (.receipt, "Receipt", false)
         case .document: return (.document, "Document", false)
         case .note: return (.note, "Whiteboard or handwritten note", false)
         case .ticketSign: return (.ticketSign, "Ticket or sign", false)
-        case .savedImage: return (.savedImage, "Saved image (wallpaper, meme, graphic)", false)
+        case .savedImage:
+            return (.savedImage, "Saved image (wallpaper, meme, graphic)", p >= T.savedImageTick && q.faceCount == 0)
         case .black, .normal: return nil
         }
     }

@@ -2,10 +2,10 @@ import Foundation
 
 /// "You usually remove these": categories the user has consistently removed become ticked.
 public enum HabitRule {
-    public static let minRemoved = 8
-    public static let maxKeepRatio = 0.2
+    public static let minRemoved = 5
+    public static let maxKeepRatio = 0.3
 
-    /// Categories with at least 8 removes and kept / (kept + removed) <= 0.2. Labels without a category count for nothing.
+    /// Categories with at least 5 removes and kept / (kept + removed) <= 0.3. Labels without a category count for nothing.
     public static func habits(_ labels: [(category: SemanticCategory?, isRemove: Bool)]) -> Set<SemanticCategory> {
         var removed: [SemanticCategory: Int] = [:], kept: [SemanticCategory: Int] = [:]
         for l in labels {

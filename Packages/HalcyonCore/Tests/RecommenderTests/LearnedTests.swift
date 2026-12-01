@@ -190,8 +190,8 @@ final class LearnedTests: XCTestCase {
     }
 
     func test_thresholds() {
-        XCTAssertEqual(LearningThresholds.maybe, 0.75)
-        XCTAssertEqual(LearningThresholds.tick, 0.90)
+        XCTAssertEqual(LearningThresholds.maybe, 0.65)
+        XCTAssertEqual(LearningThresholds.tick, 0.85)
         XCTAssertEqual(LearningThresholds.demote, 0.20)
         XCTAssertEqual(LearningThresholds.pairConfident, 0.75)
     }
