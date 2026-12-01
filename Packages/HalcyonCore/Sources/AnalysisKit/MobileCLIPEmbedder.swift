@@ -7,6 +7,7 @@ public enum EmbedderError: Error, Equatable {
     case missingInput
     case missingOutput
     case unexpectedShape(Int)
+    case modelNotFound
 }
 
 /// Apple MobileCLIP-S2 image encoder (Core ML). Output is L2-normalised, 512 values.
@@ -14,19 +15,30 @@ public final class MobileCLIPEmbedder: ImageEmbedder, @unchecked Sendable {
     public let identifier = "mobileclip-s2-image@3e0a7bf"
     public let dimension = 512
 
-    private let model: MLModel
-    private let constraint: MLImageConstraint
+    private let compiledModelURL: URL
     private let lock = NSLock()
+    /// Loaded on first `embed` (under `lock`), which runs on VisionWorker's queue: loading takes seconds.
+    private var loaded: (model: MLModel, constraint: MLImageConstraint)?
 
+    /// Only checks that the compiled model exists; the model itself loads on the first `embed`.
     public init(compiledModelURL: URL) throws {
+        guard FileManager.default.fileExists(atPath: compiledModelURL.path) else {
+            throw EmbedderError.modelNotFound
+        }
+        self.compiledModelURL = compiledModelURL
+    }
+
+    // Caller holds `lock`.
+    private func loadedModel() throws -> (model: MLModel, constraint: MLImageConstraint) {
+        if let loaded { return loaded }
         let configuration = MLModelConfiguration()
         configuration.computeUnits = .all
         let model = try MLModel(contentsOf: compiledModelURL, configuration: configuration)
         guard let constraint = model.modelDescription.inputDescriptionsByName["image"]?.imageConstraint else {
             throw EmbedderError.missingInput
         }
-        self.model = model
-        self.constraint = constraint
+        loaded = (model, constraint)
+        return (model, constraint)
     }
 
     /// Compiles an `.mlpackage` into a temporary `.mlmodelc` and returns its URL.
@@ -35,13 +47,14 @@ public final class MobileCLIPEmbedder: ImageEmbedder, @unchecked Sendable {
     }
 
     public func embed(_ image: CGImage) throws -> [Float] {
+        lock.lock()
+        defer { lock.unlock() }
+        let (model, constraint) = try loadedModel()
         let value = try MLFeatureValue(
             cgImage: image,
             constraint: constraint,
             options: [.cropAndScale: VNImageCropAndScaleOption.centerCrop.rawValue])
         let input = try MLDictionaryFeatureProvider(dictionary: ["image": value])
-        lock.lock()
-        defer { lock.unlock() }
         let output = try model.prediction(from: input)
         guard let array = output.featureValue(for: "final_emb_1")?.multiArrayValue else {
             throw EmbedderError.missingOutput

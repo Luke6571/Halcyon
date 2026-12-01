@@ -74,6 +74,10 @@ enum Schema {
                 t.column("createdAt", .double).notNull()
             }
         }
+        m.registerMigration("v5") { db in
+            // The "latest label per asset" subquery otherwise scans `labels` once per row.
+            try db.execute(sql: "CREATE INDEX labels_asset_created ON labels(assetID, createdAt, id)")
+        }
         return m
     }
 }

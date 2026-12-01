@@ -97,6 +97,11 @@ extension AnalysisCache {
         changeContinuation.yield()
     }
 
+    public func deleteLabelAsync(id: Int64) async throws {
+        try await dbQueue.write { db in try db.execute(sql: "DELETE FROM labels WHERE id = ?", arguments: [id]) }
+        changeContinuation.yield()
+    }
+
     public func deleteLabels(assetID: String, source: String) throws {
         try dbQueue.write { db in
             try db.execute(sql: "DELETE FROM labels WHERE assetID = ? AND source = ?", arguments: [assetID, source])
@@ -149,20 +154,37 @@ extension AnalysisCache {
 
     public func recordPair(winnerID: String, loserID: String, source: String,
                            winner: FeatureSnapshot, loser: FeatureSnapshot) throws {
-        try dbQueue.write { db in
-            try db.execute(sql: """
-                INSERT OR IGNORE INTO pairLabels
-                (winnerID, loserID, source, createdAt, featureVersion, winnerVector, loserVector)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """, arguments: [winnerID, loserID, source, Date().timeIntervalSince1970, winner.version,
-                                 EmbeddingMath.float16Data(winner.values), EmbeddingMath.float16Data(loser.values)])
-        }
+        try dbQueue.write { db in try Self.insertPair(db, winnerID, loserID, source, winner, loser) }
         changeContinuation.yield()
+    }
+
+    public func recordPairAsync(winnerID: String, loserID: String, source: String,
+                                winner: FeatureSnapshot, loser: FeatureSnapshot) async throws {
+        try await dbQueue.write { db in try Self.insertPair(db, winnerID, loserID, source, winner, loser) }
+        changeContinuation.yield()
+    }
+
+    private static func insertPair(_ db: Database, _ winnerID: String, _ loserID: String, _ source: String,
+                                   _ winner: FeatureSnapshot, _ loser: FeatureSnapshot) throws {
+        try db.execute(sql: """
+            INSERT OR IGNORE INTO pairLabels
+            (winnerID, loserID, source, createdAt, featureVersion, winnerVector, loserVector)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """, arguments: [winnerID, loserID, source, Date().timeIntervalSince1970, winner.version,
+                             EmbeddingMath.float16Data(winner.values), EmbeddingMath.float16Data(loser.values)])
     }
 
     /// Removes one pair label (used by Train's undo).
     public func deletePair(winnerID: String, loserID: String, source: String) throws {
         try dbQueue.write { db in
+            try db.execute(sql: "DELETE FROM pairLabels WHERE winnerID = ? AND loserID = ? AND source = ?",
+                           arguments: [winnerID, loserID, source])
+        }
+        changeContinuation.yield()
+    }
+
+    public func deletePairAsync(winnerID: String, loserID: String, source: String) async throws {
+        try await dbQueue.write { db in
             try db.execute(sql: "DELETE FROM pairLabels WHERE winnerID = ? AND loserID = ? AND source = ?",
                            arguments: [winnerID, loserID, source])
         }
@@ -203,6 +225,19 @@ extension AnalysisCache {
 
     public func unmark(_ assetID: String) throws {
         try dbQueue.write { db in try db.execute(sql: "DELETE FROM marked WHERE assetID = ?", arguments: [assetID]) }
+        changeContinuation.yield()
+    }
+
+    public func markAsync(_ assetID: String) async throws {
+        try await dbQueue.write { db in
+            try db.execute(sql: "INSERT OR IGNORE INTO marked (assetID, createdAt) VALUES (?, ?)",
+                           arguments: [assetID, Date().timeIntervalSince1970])
+        }
+        changeContinuation.yield()
+    }
+
+    public func unmarkAsync(_ assetID: String) async throws {
+        try await dbQueue.write { db in try db.execute(sql: "DELETE FROM marked WHERE assetID = ?", arguments: [assetID]) }
         changeContinuation.yield()
     }
 

@@ -902,6 +902,22 @@ final class CleanUpModelTests: XCTestCase {
         XCTAssertNil(plain.learnedScore(for: "k"))
     }
 
+    func test_learnedSinceAnalysis_analyseBeforeLaunchRetrain() async throws {
+        let (_, lib, cache) = try makeModel()
+        let service = PreferenceService(cache: cache)
+        let m = CleanUpModel(library: lib, pipeline: AnalysisPipeline(library: lib, cache: cache, worker: VisionWorker()),
+                             cache: cache, preferences: service)
+        m.range = range
+        await m.analyse()
+        XCTAssertEqual(m.state, .results)
+        XCTAssertFalse(m.learnedSinceAnalysis)
+        await service.retrainNow() // the launch retrain publishes after Analyse
+        XCTAssertFalse(m.learnedSinceAnalysis)
+        try cache.recordLabel(assetID: "z", isRemove: true, source: "train", features: nil)
+        await service.retrainNow()
+        XCTAssertTrue(m.learnedSinceAnalysis)
+    }
+
     func test_learnedSinceAnalysis_flag() async throws {
         let (m, lib, cache) = try makeModel()
         let service = PreferenceService(cache: cache)

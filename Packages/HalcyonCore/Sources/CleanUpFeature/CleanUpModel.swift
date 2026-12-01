@@ -70,7 +70,8 @@ public final class CleanUpModel {
     private let preferences: PreferenceService?
     /// assetID -> preference feature vector from the last analysis (label snapshots and learned scores).
     private var features: [String: [Float]] = [:]
-    /// Preference generation the last analysis used (nil when it ran without a snapshot).
+    /// Preference generation the last analysis is measured against. When Analyse ran before the first
+    /// snapshot published, this is 1: the launch retrain (generation 1) reflects existing answers, not new ones.
     private var analysedGeneration: Int?
 
     public init(library: any PhotoLibrary, pipeline: AnalysisPipeline, cache: AnalysisCache,
@@ -119,8 +120,9 @@ public final class CleanUpModel {
 
     /// True when Halcyon has learned from new answers since the last Analyse (the view shows a note).
     public var learnedSinceAnalysis: Bool {
-        guard state == .results, let current = preferences?.snapshot?.generation else { return false }
-        return current != analysedGeneration
+        guard state == .results, let analysed = analysedGeneration,
+              let current = preferences?.snapshot?.generation else { return false }
+        return current != analysed
     }
 
     // MARK: Labels
@@ -544,7 +546,7 @@ public final class CleanUpModel {
         keepers = result.keepers
         qualityByID = result.quality
         features = result.features
-        analysedGeneration = result.preferenceGeneration
+        analysedGeneration = preferences == nil ? nil : (result.preferenceGeneration ?? 1)
         filter = .all
         unavailableCount = result.unavailableCount
         analyzedCount = result.analyzedCount

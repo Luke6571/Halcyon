@@ -136,11 +136,11 @@ public final class TrainModel {
                     noticeMessage = "Favourite — Halcyon won't remove it"
                 } else if live != nil {
                     do {
-                        try await offMain { try cache.mark(asset.id) }
+                        try await cache.markAsync(asset.id)
                         marked = true
                     } catch {
                         // Don't leave a label that undo can't reach.
-                        try? await offMain { try cache.deleteLabel(id: labelID) }
+                        try? await cache.deleteLabelAsync(id: labelID)
                         throw error
                     }
                 }
@@ -163,11 +163,10 @@ public final class TrainModel {
         let cache = self.cache
         let version = PreferenceFeatures.version
         do {
-            try await offMain {
-                try cache.recordPair(winnerID: w.asset.id, loserID: x.asset.id, source: PreferenceSources.trainPair,
-                                     winner: FeatureSnapshot(version: version, values: w.features),
-                                     loser: FeatureSnapshot(version: version, values: x.features))
-            }
+            try await cache.recordPairAsync(
+                winnerID: w.asset.id, loserID: x.asset.id, source: PreferenceSources.trainPair,
+                winner: FeatureSnapshot(version: version, values: w.features),
+                loser: FeatureSnapshot(version: version, values: x.features))
         } catch {
             noticeMessage = "Couldn't save that answer."
             return
@@ -197,10 +196,10 @@ public final class TrainModel {
         do {
             switch action.kind {
             case .single(let labelID, let marked):
-                try await offMain { try cache.deleteLabel(id: labelID) }
-                if marked, case .single(let a) = action.card { try await offMain { try cache.unmark(a.id) } }
+                try await cache.deleteLabelAsync(id: labelID)
+                if marked, case .single(let a) = action.card { try await cache.unmarkAsync(a.id) }
             case .pair(let w, let l):
-                try await offMain { try cache.deletePair(winnerID: w, loserID: l, source: PreferenceSources.trainPair) }
+                try await cache.deletePairAsync(winnerID: w, loserID: l, source: PreferenceSources.trainPair)
             }
         } catch {
             undoStack.append(action)
@@ -302,12 +301,22 @@ public final class TrainModel {
 
     /// The marked photos that still exist, oldest mark first. Remembers their state for `deleteMarked`.
     public func markedItems() async -> [AssetInfo] {
-        let ids = (try? await cache.markedIDsAsync()) ?? []
+        var ids = (try? await cache.markedIDsAsync()) ?? []
         markedSet = Set(ids)
         markedCount = ids.count
-        let live = (try? await library.assets(withIDs: ids)) ?? []
+        // Only a successful fetch is authoritative; on failure leave the marks alone.
+        guard let live = try? await library.assets(withIDs: ids) else { markedSnapshot = [:]; return [] }
         let byID = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        markedSnapshot = byID
+        // Drop marks for photos deleted elsewhere, and for photos favourited since they were marked.
+        let stale = ids.filter { byID[$0] == nil || byID[$0]?.isFavorite == true }
+        for id in stale { try? await cache.unmarkAsync(id) }
+        if !stale.isEmpty {
+            let gone = Set(stale)
+            ids.removeAll { gone.contains($0) }
+            markedSet = Set(ids)
+            markedCount = ids.count
+        }
+        markedSnapshot = byID.filter { !$0.value.isFavorite }
         return ids.compactMap { byID[$0] }
     }
 
@@ -320,7 +329,7 @@ public final class TrainModel {
         let known = markedSnapshot[id]
         unmarkTask = Task { [weak self] in
             await previous?.value
-            try? await self?.offMain { try cache.unmark(id) }
+            try? await cache.unmarkAsync(id)
             guard let self else { return }
             let features = await self.snapshot(assetID: id, known: known)
             _ = try? await cache.recordLabelAsync(assetID: id, isRemove: false,
@@ -362,25 +371,21 @@ public final class TrainModel {
             if now.isFavorite || (now.isInUserAlbum && !wasInAlbum) { skipped += 1; continue }
             allowed.append(id)
         }
-        if skipped > 0 { noticeMessage = "\(skipped) marked photos changed and were skipped." }
+        let skippedNotice = skipped > 0 ? "\(skipped) marked photos changed and were skipped." : nil
+        noticeMessage = skippedNotice
         // A photo that no longer exists can't be deleted; drop its stale mark.
-        for id in vanished { try? await offMain { try cache.unmark(id) } }
+        for id in vanished { try? await cache.unmarkAsync(id) }
         if !allowed.isEmpty {
             do {
                 let deleted = try await library.delete(ids: allowed)
-                for id in deleted { try? await offMain { try cache.unmark(id) } }
+                for id in deleted { try? await cache.unmarkAsync(id) }
             } catch LibraryError.userCancelled {
                 // Nothing changes.
             } catch {
-                noticeMessage = "Couldn't delete the marked photos."
+                noticeMessage = [skippedNotice, "Couldn't delete the marked photos."].compactMap { $0 }.joined(separator: " ")
             }
         }
         await refreshMarked()
     }
 
-    // MARK: Helpers
-
-    private func offMain<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
-        try await Task.detached(priority: .userInitiated, operation: body).value
-    }
 }

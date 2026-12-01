@@ -255,6 +255,46 @@ final class TrainModelTests: XCTestCase {
         XCTAssertEqual(f.model.markedCount, 2)
     }
 
+    func test_markedItems_dropsVanishedMarks() async throws {
+        let f = try await Fixture(assets: spread(3))
+        for id in ["a0", "a1", "a2"] { try f.cache.mark(id) }
+        _ = try await f.library.delete(ids: ["a1"])
+        let items = await f.model.markedItems()
+        XCTAssertEqual(items.map(\.id), ["a0", "a2"])
+        XCTAssertEqual(try f.cache.markedIDs(), ["a0", "a2"])
+        XCTAssertEqual(f.model.markedCount, 2)
+    }
+
+    func test_markedItems_fetchFailure_leavesMarks() async throws {
+        let f = try await Fixture(assets: spread(2))
+        try f.cache.mark("a0"); try f.cache.mark("a1")
+        await f.library.setFetchByIDFails(true)
+        let items = await f.model.markedItems()
+        XCTAssertTrue(items.isEmpty)
+        XCTAssertEqual(try f.cache.markedIDs(), ["a0", "a1"])
+        XCTAssertEqual(f.model.markedCount, 2)
+    }
+
+    func test_markedItems_unmarksFavourites() async throws {
+        let f = try await Fixture(assets: spread(2))
+        try f.cache.mark("a0"); try f.cache.mark("a1")
+        await f.library.replace(asset("a1", minute: 30, favourite: true))
+        let items = await f.model.markedItems()
+        XCTAssertEqual(items.map(\.id), ["a0"])
+        XCTAssertEqual(try f.cache.markedIDs(), ["a0"])
+        XCTAssertEqual(f.model.markedCount, 1)
+    }
+
+    func test_deleteMarked_skippedAndFailure_keepsBothNotices() async throws {
+        let f = try await Fixture(assets: [asset("ok"), asset("fav", minute: 30)], deleteBehavior: .fail)
+        try f.cache.mark("ok"); try f.cache.mark("fav")
+        _ = await f.model.markedItems()
+        await f.library.replace(asset("fav", minute: 30, favourite: true))
+        await f.model.deleteMarked(["ok", "fav"])
+        XCTAssertEqual(f.model.noticeMessage,
+                       "1 marked photos changed and were skipped. Couldn't delete the marked photos.")
+    }
+
     func test_deleteMarked_neverTouchesFavouritesViaLibrary() async throws {
         let f = try await Fixture(assets: [asset("fav", favourite: true)])
         try f.cache.mark("fav")

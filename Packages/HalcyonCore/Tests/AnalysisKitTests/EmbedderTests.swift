@@ -45,6 +45,17 @@ final class EmbedderTests: XCTestCase {
         XCTAssertEqual(fake.observed.queueName, "com.halcyon.vision-worker")
     }
 
+    func test_mobileCLIP_init_doesNotLoadModel_untilEmbed() throws {
+        let missing = URL(fileURLWithPath: "/nonexistent/model.mlmodelc")
+        XCTAssertThrowsError(try MobileCLIPEmbedder(compiledModelURL: missing))
+        // An existing but invalid model directory: init succeeds (nothing is loaded), embed fails.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("bogus-\(UUID().uuidString).mlmodelc")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let embedder = try MobileCLIPEmbedder(compiledModelURL: dir)
+        XCTAssertThrowsError(try embedder.embed(FixtureImages.checkerboard()))
+    }
+
     func test_mobileCLIP_realModel() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent()

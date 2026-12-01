@@ -3,7 +3,7 @@ import CryptoKit
 import Foundation
 import LibraryKit
 
-public enum FakeDeleteBehavior: Sendable { case succeed, cancel, suspend }
+public enum FakeDeleteBehavior: Sendable { case succeed, cancel, suspend, fail }
 
 public actor FakePhotoLibrary: PhotoLibrary {
     private var store: [AssetInfo]
@@ -21,6 +21,7 @@ public actor FakePhotoLibrary: PhotoLibrary {
     public private(set) var deleteRequests: [[String]] = []
 
     private var deleteGateOpen = false
+    private var fetchByIDFails = false
     private var deleteWaiter: CheckedContinuation<Void, Never>?
 
     public init(
@@ -55,10 +56,13 @@ public actor FakePhotoLibrary: PhotoLibrary {
     }
 
     public func assets(withIDs ids: [String]) async throws -> [AssetInfo] {
-        guard authStatus == .authorized else { throw LibraryError.notAuthorized }
+        guard authStatus == .authorized, !fetchByIDFails else { throw LibraryError.notAuthorized }
         let wanted = Set(ids)
         return store.filter { wanted.contains($0.id) }
     }
+
+    /// Test hook: makes `assets(withIDs:)` throw.
+    public func setFetchByIDFails(_ fails: Bool) { fetchByIDFails = fails }
 
     /// Test hook: replaces the stored asset with the same id (e.g. it was favorited meanwhile).
     public func replace(_ asset: AssetInfo) {
@@ -92,6 +96,7 @@ public actor FakePhotoLibrary: PhotoLibrary {
             await withCheckedContinuation { deleteWaiter = $0 }
         }
         if deleteBehavior == .cancel { throw LibraryError.userCancelled }
+        if deleteBehavior == .fail { throw LibraryError.notAuthorized }
         let present = Set(store.map(\.id))
         let deleted = Set(ids).intersection(present)
         store.removeAll { deleted.contains($0.id) }

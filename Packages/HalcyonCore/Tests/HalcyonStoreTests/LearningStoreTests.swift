@@ -114,4 +114,33 @@ final class LearningStoreTests: XCTestCase {
         let t = try q.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM marked") }
         XCTAssertEqual(t, 0)
     }
+
+    func test_migration_v5_addsLabelsIndexOnV4Database() throws {
+        let q = try DatabaseQueue()
+        try Schema.migrator().migrate(q, upTo: "v4")
+        let before = try q.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM sqlite_master WHERE name='labels_asset_created'") }
+        XCTAssertEqual(before, 0)
+        try Schema.migrator().migrate(q)
+        let after = try q.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='labels_asset_created'") }
+        XCTAssertEqual(after, 1)
+    }
+
+    func test_asyncWriters_matchSyncTwins_andYield() async throws {
+        let c = try AnalysisCache(path: ":memory:")
+        let snap = FeatureSnapshot(version: 1, values: [1, 0])
+        try await c.markAsync("a")
+        XCTAssertEqual(try c.markedIDs(), ["a"])
+        try await c.unmarkAsync("a")
+        XCTAssertEqual(try c.markedIDs(), [])
+        let id = try await c.recordLabelAsync(assetID: "a", isRemove: true, source: "s", features: nil)
+        try await c.deleteLabelAsync(id: id)
+        let n = try await c.dbQueue.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM labels") }
+        XCTAssertEqual(n, 0)
+        try await c.recordPairAsync(winnerID: "w", loserID: "l", source: "p", winner: snap, loser: snap)
+        let keys = try await c.pairKeysAsync()
+        XCTAssertEqual(keys.count, 1)
+        try await c.deletePairAsync(winnerID: "w", loserID: "l", source: "p")
+        let keys2 = try await c.pairKeysAsync()
+        XCTAssertTrue(keys2.isEmpty)
+    }
 }
