@@ -132,7 +132,7 @@ struct VideoViewer: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.headline)
             Text(reason ?? " ").font(.callout).foregroundStyle(.secondary).lineLimit(2)
-            VideoPlayerPane(library: library, assetID: asset.id, playPauseToken: playPauseToken)
+            VideoPlayerPane(library: library, assetID: asset.id, playPauseToken: playPauseToken, autoplay: reason != nil)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
@@ -148,10 +148,12 @@ struct VideoViewer: View {
 
 /// Streams one video with the system player. The player is paused and released when the video changes or the
 /// viewer closes.
-private struct VideoPlayerPane: View {
+struct VideoPlayerPane: View {
     let library: any PhotoLibrary
     let assetID: String
     let playPauseToken: Int
+    /// Starts playing as soon as the video has loaded.
+    var autoplay = false
     @State private var player: AVPlayer?
     @State private var loading = true
     @State private var failed = false
@@ -177,7 +179,9 @@ private struct VideoPlayerPane: View {
             do {
                 let item = try await library.playerItem(for: assetID)
                 guard !Task.isCancelled else { return }
-                player = AVPlayer(playerItem: item)
+                let newPlayer = AVPlayer(playerItem: item)
+                player = newPlayer
+                if autoplay { newPlayer.play() }
             } catch {
                 guard !Task.isCancelled else { return }
                 failed = true

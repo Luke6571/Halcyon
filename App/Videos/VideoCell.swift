@@ -66,6 +66,7 @@ struct VideoCell: View {
                 .overlay(alignment: .bottomTrailing) { keeperInset }
                 .overlay(alignment: .bottomLeading) { durationBadge }
                 .overlay(alignment: .topTrailing) { kindBadge }
+                .overlay { PlayButton(action: onOpen) }
                 .overlay {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(selected ? Color.accentColor : (ticked ? Color.red.opacity(0.7) : .clear), lineWidth: 3)
@@ -146,5 +147,24 @@ struct VideoCell: View {
                 .padding(6)
                 .help("Keeping this video")
         }
+    }
+}
+
+/// A round play button over a video poster; opens the player.
+struct PlayButton: View {
+    let action: () -> Void
+    var size: Font = .largeTitle
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "play.circle.fill")
+                .font(size)
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, Color.black.opacity(0.45))
+                .shadow(radius: 3)
+        }
+        .buttonStyle(.plain)
+        .help("Play")
+        .accessibilityLabel("Play video")
     }
 }
