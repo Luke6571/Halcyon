@@ -119,6 +119,54 @@ final class VideoPipelineTests: XCTestCase {
         XCTAssertNotNil(r.signals["a"]?.posterQuality)
     }
 
+    func test_duplicateClips_passGate_sampled_copyTicked() async throws {
+        let a = info("a", at: 0, duration: 10), b = info("b", at: 0.5, duration: 10)
+        let url = try await clip(0.5, seconds: 10)
+        let img = FixtureImages.checkerboard()
+        let lib = FakePhotoLibrary(assets: [a, b], thumbnails: ["a": img, "b": img], videos: ["a": url, "b": url])
+        let r = try await pipeline(lib).run(range: range, allowNetwork: true, onProgress: { _ in })
+        let reqs = await lib.videoRequests
+        XCTAssertEqual(Set(reqs.keys), ["a", "b"])
+        XCTAssertEqual(r.signals["a"]?.frames.count, 4)
+        XCTAssertEqual(r.signals["b"]?.frames.count, 4)
+        let s = try XCTUnwrap(r.suggestions.first)
+        XCTAssertEqual(r.suggestions.count, 1)
+        XCTAssertEqual(s.kind, .video(.exactDuplicate))
+        XCTAssertTrue(s.startsTicked)
+    }
+
+    func test_dHashOnlyGate_isSampled() async throws {
+        let (x, y) = (FixtureImages.noisePattern(seed: 3), FixtureImages.blurred(FixtureImages.noisePattern(seed: 3), radius: 8))
+        let a = info("a", at: 0, duration: 10), b = info("b", at: 100, duration: 10)
+        let worker = VisionWorker()
+        let px = try await worker.analyse(x), py = try await worker.analyse(y)
+        XCTAssertGreaterThan(px.featurePrint.distance(to: py.featurePrint), VideoThresholds.takePosterGate)
+        XCTAssertLessThanOrEqual(PerceptualHash.hamming(px.dHash, py.dHash), VideoThresholds.takePosterHashGate)
+        let url = try await clip(0.5, seconds: 10)
+        let lib = FakePhotoLibrary(assets: [a, b], thumbnails: ["a": x, "b": y], videos: ["a": url, "b": url])
+        _ = try await pipeline(lib).run(range: range, allowNetwork: true, onProgress: { _ in })
+        let reqs = await lib.videoRequests
+        XCTAssertEqual(Set(reqs.keys), ["a", "b"])
+    }
+
+    func test_cancelDuringPosterPhase_throwsPromptly() async throws {
+        let assets = (0..<40).map { info("v\($0)", at: Double($0) * 5000, duration: 10) }
+        let img = FixtureImages.checkerboard()
+        let lib = FakePhotoLibrary(assets: assets, thumbnails: Dictionary(uniqueKeysWithValues: assets.map { ($0.id, img) }))
+        let p = try pipeline(lib)
+        let range = Self.wideRange(t0)
+        let task = Task { try await p.run(range: range, allowNetwork: true, onProgress: { _ in }) }
+        try await Task.sleep(for: .milliseconds(30))
+        task.cancel()
+        let t = Date()
+        do { _ = try await task.value; XCTFail("expected cancellation") } catch is CancellationError {}
+        XCTAssertLessThan(Date().timeIntervalSince(t), 2)
+    }
+
+    private static func wideRange(_ t0: Date) -> DateRange {
+        DateRange(start: t0.addingTimeInterval(-100_000), end: t0.addingTimeInterval(40 * 5000 + 100_000))
+    }
+
     func test_sampled_usesFourFrames() async throws {
         let a = info("a", at: 0, duration: 2)
         let url = try await clip(0.5, seconds: 2)

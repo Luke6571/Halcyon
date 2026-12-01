@@ -158,7 +158,12 @@ public actor VideoPipeline {
             } else if needsSampling {
                 toSample.append((info, s))
             } else {
-                try? await cache.upsertVideoAsync(assetID: info.id, modificationDate: info.modificationDate, s)
+                try Task.checkCancellation()
+                do {
+                    try await cache.upsertVideoAsync(assetID: info.id, modificationDate: info.modificationDate, s)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {}
                 outcomes[info.id] = Outcome(signals: s)
             }
         }

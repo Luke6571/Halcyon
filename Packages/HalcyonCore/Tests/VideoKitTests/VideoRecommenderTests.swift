@@ -276,12 +276,20 @@ final class VideoRecommenderTests: XCTestCase {
         XCTAssertTrue(all.suggestions.allSatisfy { !$0.startsTicked })
     }
 
-    func test_ruleOrder_longBoringBeforeLikelyTake_andTakeBeforeLikelyTake() {
+    func test_ruleOrder_longBoringBeforeLikelyTake() {
         let still = (0..<4).map { _ in frame([0, 0]) }
         let r = run([asset("a", duration: 90), asset("b", at: 10, duration: 90)],
                     ["a": sig(duration: 90, hash: 1, poster: [0, 0], frames: still, pq: pquality()),
                      "b": sig(duration: 90, hash: 2, poster: [0, 0], pq: pquality())])
         // a is sampled+boring; a and b are grouped as takes? b unsampled so no take; a longBoring.
         XCTAssertEqual(r.suggestions.first { $0.id == "a" }?.kind, .video(.longBoring))
+    }
+
+    func test_ruleOrder_takeBeatsLikelyTake() {
+        // Same posters (likely-take distance 0) but both sampled and matching: the take rule claims them.
+        let r = run([asset("a"), asset("b", at: 60)],
+                    ["a": sig(hash: 1, poster: [0, 0], frames: moving(), pq: pquality(sharp: 0.9)),
+                     "b": sig(hash: 2, poster: [0, 0], frames: moving(), pq: pquality(sharp: 0.1))])
+        XCTAssertEqual(r.suggestions.map(\.kind), [.video(.take)])
     }
 }
