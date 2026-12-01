@@ -18,8 +18,7 @@ public struct VideoFrameSignals: Sendable, Hashable, Codable {
     /// Dark (the photo dark rule), very blurry, or MobileCLIP black / plain surface at the semantic cut-off.
     public var isBad: Bool {
         let q = quality
-        let dark = (q.meanLuma < QualityThresholds.darkMeanLuma || q.darkFraction >= QualityThresholds.darkFraction)
-            && q.brightFraction <= QualityThresholds.darkMaxBrightFraction
+        let dark = QualityThresholds.isDark(q)
         let blurry = q.sharpness < QualityThresholds.veryBlurrySharpness
         let semantic = (blackProbability ?? 0) >= QualityThresholds.semanticMaybe
             || (plainProbability ?? 0) >= QualityThresholds.semanticMaybe
@@ -29,15 +28,20 @@ public struct VideoFrameSignals: Sendable, Hashable, Codable {
 
 public struct VideoSignals: Sendable, Hashable, Codable {
     /// Bump when the extraction changes so cached values are recomputed.
-    public static let revision = 1
+    public static let revision = 2
 
     public var duration: TimeInterval
     public var posterDHash: UInt64
     public var posterPrint: FeaturePrint
     /// Empty when the video was not frame-sampled.
     public var frames: [VideoFrameSignals]
+    /// A frame sample was requested but timed out or was unreadable; `frames` is then empty. Task 4: do not
+    /// cache these as complete (retry later); the cache blob itself is agnostic.
+    public var sampleIncomplete: Bool
 
-    public init(duration: TimeInterval, posterDHash: UInt64, posterPrint: FeaturePrint, frames: [VideoFrameSignals]) {
+    public init(duration: TimeInterval, posterDHash: UInt64, posterPrint: FeaturePrint, frames: [VideoFrameSignals],
+                sampleIncomplete: Bool = false) {
+        self.sampleIncomplete = sampleIncomplete
         self.duration = duration; self.posterDHash = posterDHash
         self.posterPrint = posterPrint; self.frames = frames
     }
@@ -71,14 +75,14 @@ public struct VideoSignals: Sendable, Hashable, Codable {
         return s.count % 2 == 1 ? s[s.count / 2] : (s[s.count / 2 - 1] + s[s.count / 2]) / 2
     }
 
-    /// Symmetric mean best-match feature-print distance between the two frame sequences;
+    /// Symmetric (max of both directions) mean best-match feature-print distance between the two frame sequences;
     /// nil if either video is unsampled.
     public func sequenceDistance(to other: VideoSignals) -> Float? {
         guard sampled, other.sampled else { return nil }
         func directed(_ a: [VideoFrameSignals], _ b: [VideoFrameSignals]) -> Float {
             a.reduce(Float(0)) { sum, f in sum + (b.map { f.print.distance(to: $0.print) }.min() ?? 0) } / Float(a.count)
         }
-        return (directed(frames, other.frames) + directed(other.frames, frames)) / 2
+        return max(directed(frames, other.frames), directed(other.frames, frames))
     }
 }
 

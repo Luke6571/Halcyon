@@ -1,3 +1,4 @@
+import AnalysisKit
 import Foundation
 
 /// Tunable cut-offs for clutter classification and keeper selection.
@@ -29,4 +30,9 @@ public enum QualityThresholds {
     public static let exposureMargin = 0.15
     public static let aestheticsMargin = 0.15
     public static let downscaleAreaRatio = 1.5
+
+    /// The photo "dark" rule, shared by Clean Up and video frames.
+    public static func isDark(_ q: QualitySignals) -> Bool {
+        q.meanLuma < darkMeanLuma && q.darkFraction >= darkFraction && q.brightFraction < darkMaxBrightFraction
+    }
 }

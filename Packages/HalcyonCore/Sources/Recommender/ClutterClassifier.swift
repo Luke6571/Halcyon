@@ -12,8 +12,7 @@ public enum ClutterClassifier {
         if info.isFavorite { return nil }
         if info.isScreenshot { return (.screenshot, "Screenshot", false) }
         guard let q else { return nil }
-        let oldDark = q.meanLuma < T.darkMeanLuma && q.darkFraction >= T.darkFraction
-            && q.brightFraction < T.darkMaxBrightFraction
+        let oldDark = T.isDark(q)
         let semanticDark = (semantic?.blackProbability ?? 0) >= T.blackProbability && q.meanLuma < T.blackMeanLuma
             && q.faceCount == 0 && q.brightFraction < T.blackMaxBrightFraction
         if oldDark || semanticDark {

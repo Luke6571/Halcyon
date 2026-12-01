@@ -6,6 +6,12 @@ import Foundation
 ///
 /// Generation is started from, and the blocking asset work happens on, its own `OperationQueue`,
 /// never on the Swift concurrency cooperative pool. Bounded by a timeout and cancellable.
+public struct FrameSample: Sendable {
+    public var frames: [CGImage]
+    /// True only when all `count` frames were extracted before the timeout.
+    public var complete: Bool
+}
+
 public final class FrameSampler: Sendable {
     private let queue: OperationQueue
 
@@ -21,8 +27,8 @@ public final class FrameSampler: Sendable {
     /// long side. Returns `[]` when the asset is unreadable (no video track, zero duration, errors) and
     /// whatever was extracted when `timeout` expires (generation is then cancelled). Cancelling the
     /// calling task also cancels generation and returns what was extracted so far.
-    public func sample(_ asset: AVAsset, count: Int, maxPixel: Int, timeout: TimeInterval = 60) async throws -> [CGImage] {
-        guard count > 0, timeout > 0 else { return [] }
+    public func sample(_ asset: AVAsset, count: Int, maxPixel: Int, timeout: TimeInterval = 60) async throws -> FrameSample {
+        guard count > 0, timeout > 0 else { return FrameSample(frames: [], complete: false) }
         try Task.checkCancellation()
         let box = Box(asset)
         let job = Job(count: count)
@@ -31,7 +37,7 @@ public final class FrameSampler: Sendable {
             job.finish()
         }
         defer { timer.cancel() }
-        return await withTaskCancellationHandler {
+        let frames = await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<[CGImage], Never>) in
                 job.install(continuation)
                 // Property loading is async (and bounded by the job's timeout); generation then starts on the queue.
@@ -48,6 +54,8 @@ public final class FrameSampler: Sendable {
         } onCancel: {
             job.finish()
         }
+        try Task.checkCancellation()
+        return FrameSample(frames: frames, complete: frames.count == count)
     }
 
     private final class Box: @unchecked Sendable {
@@ -70,7 +78,7 @@ public final class FrameSampler: Sendable {
         let times = (0..<count).map { CMTime(seconds: (Double($0) + 0.5) * slice, preferredTimescale: 600) }
         job.setCancelAction { generator.cancelAllCGImageGeneration() }
         generator.generateCGImagesAsynchronously(forTimes: times.map { NSValue(time: $0) }) { requested, image, _, result, _ in
-            let index = times.firstIndex(of: requested) ?? 0
+            guard let index = times.firstIndex(of: requested) else { job.record(index: nil, image: nil); return }
             job.record(index: index, image: result == .succeeded ? image : nil)
         }
     }
@@ -104,9 +112,9 @@ public final class FrameSampler: Sendable {
             lock.unlock()
         }
 
-        func record(index: Int, image: CGImage?) {
+        func record(index: Int?, image: CGImage?) {
             lock.lock()
-            if let image { frames[index] = image }
+            if let image, let index { frames[index] = image }
             received += 1
             let complete = received >= count
             lock.unlock()

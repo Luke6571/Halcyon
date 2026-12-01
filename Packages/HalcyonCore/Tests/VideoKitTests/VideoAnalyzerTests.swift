@@ -13,7 +13,10 @@ final class VideoAnalyzerTests: XCTestCase {
     }
 
     private func signals(of images: [CGImage], seconds: Double) async throws -> VideoSignals {
-        let (asset, _) = try await clip(images, seconds: seconds)
+        // Stretch to >= 16 frames so every sampled time lands on its own source frame (the generator fails
+        // when two requests hit the same frame of a very low frame-rate fixture).
+        let reps = max(1, 16 / images.count)
+        let (asset, _) = try await clip(images.flatMap { Array(repeating: $0, count: reps) }, seconds: seconds)
         let analyzer = VideoAnalyzer(worker: VisionWorker(), semantic: nil)
         return try await analyzer.analyse(poster: images[0], asset: asset, duration: seconds, sample: true)
     }
@@ -21,21 +24,21 @@ final class VideoAnalyzerTests: XCTestCase {
     func test_sampler_returnsCountFrames() async throws {
         let big = FixtureImages.checkerboard(size: 640)
         let (asset, _) = try await clip(Array(repeating: big, count: 8), seconds: 4)
-        let frames = try await FrameSampler().sample(asset, count: 8, maxPixel: 512)
+        let frames = try await FrameSampler().sample(asset, count: 8, maxPixel: 512).frames
         XCTAssertEqual(frames.count, 8)
         XCTAssertTrue(frames.allSatisfy { max($0.width, $0.height) <= 512 })
     }
 
     func test_sampler_unreadable_empty() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("nope-\(UUID().uuidString).mp4")
-        let frames = try await FrameSampler().sample(AVURLAsset(url: url), count: 8, maxPixel: 512)
+        let frames = try await FrameSampler().sample(AVURLAsset(url: url), count: 8, maxPixel: 512).frames
         XCTAssertTrue(frames.isEmpty)
     }
 
     func test_sampler_timeout_returnsPromptlyWithPartialOrNone() async throws {
         let (asset, _) = try await clip(Array(repeating: FixtureImages.checkerboard(), count: 4), seconds: 4)
         let start = Date()
-        let frames = try await FrameSampler().sample(asset, count: 8, maxPixel: 512, timeout: 0.0001)
+        let frames = try await FrameSampler().sample(asset, count: 8, maxPixel: 512, timeout: 0.0001).frames
         XCTAssertLessThan(Date().timeIntervalSince(start), 5)
         XCTAssertLessThan(frames.count, 8)
     }
@@ -71,5 +74,47 @@ final class VideoAnalyzerTests: XCTestCase {
         XCTAssertFalse(s.sampled)
         XCTAssertNil(s.sequenceDistance(to: s))
         XCTAssertEqual(s.posterDHash, PerceptualHash.dHash(FixtureImages.checkerboard()))
+    }
+
+    func test_badFrames_wellLitClip_none_dimFrame_notBad() async throws {
+        let s = try await signals(of: Array(repeating: FixtureImages.noisePattern(seed: 5), count: 4), seconds: 2)
+        XCTAssertTrue(s.sampled)
+        XCTAssertEqual(s.badFrameRatio, 0, accuracy: 1e-9)
+        // Dim but not dark enough for the photo dark rule: meanLuma < 0.06 yet darkFraction < 0.9.
+        let q = QualitySignals(sharpness: 0.01, meanLuma: 0.03, darkFraction: 0.5, brightFraction: 0)
+        let f = VideoFrameSignals(quality: q, print: s.posterPrint, blackProbability: nil, plainProbability: nil)
+        XCTAssertFalse(f.isBad)
+    }
+
+    func test_sampler_cancelled_throws() async throws {
+        let (asset, _) = try await clip(Array(repeating: FixtureImages.checkerboard(), count: 8), seconds: 4)
+        let task = Task { try await FrameSampler().sample(asset, count: 8, maxPixel: 512) }
+        try await Task.sleep(for: .milliseconds(1))
+        task.cancel()
+        do { _ = try await task.value; XCTFail("expected CancellationError") } catch is CancellationError {}
+    }
+
+    func test_sampler_timeout_isIncomplete_andAnalyzerTreatsAsUnsampled() async throws {
+        let (asset, _) = try await clip(Array(repeating: FixtureImages.checkerboard(), count: 8), seconds: 4)
+        let r = try await FrameSampler().sample(asset, count: 8, maxPixel: 512, timeout: 0.0001)
+        XCTAssertFalse(r.complete)
+        let analyzer = VideoAnalyzer(worker: VisionWorker(), semantic: nil)
+        let s = try await analyzer.analyse(poster: FixtureImages.checkerboard(), asset: asset, duration: 4,
+                                           sample: true, timeout: 0.0001)
+        XCTAssertFalse(s.sampled)
+        XCTAssertTrue(s.sampleIncomplete)
+        let ok = try await analyzer.analyse(poster: FixtureImages.checkerboard(), asset: nil, duration: 4, sample: false)
+        XCTAssertFalse(ok.sampleIncomplete)
+    }
+
+    func test_sequenceDistance_differentLengths_isSymmetric() async throws {
+        let a = FixtureImages.checkerboard(), b = FixtureImages.noisePattern(seed: 3)
+        let short = try await signals(of: [a, a, a, a], seconds: 2)
+        let long = try await signals(of: [a, a, a, a, b, b, b, b], seconds: 4)
+        let d1 = try XCTUnwrap(short.sequenceDistance(to: long))
+        let d2 = try XCTUnwrap(long.sequenceDistance(to: short))
+        XCTAssertEqual(d1, d2, accuracy: 1e-5)
+        // short's frames all have a match in long, but long's b frames do not: the max exposes that.
+        XCTAssertGreaterThan(d1, Thresholds.nearDuplicateDistance)
     }
 }

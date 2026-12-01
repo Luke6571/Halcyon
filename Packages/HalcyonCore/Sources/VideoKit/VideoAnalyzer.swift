@@ -18,14 +18,19 @@ public struct VideoAnalyzer: Sendable {
     /// 8 frames, 6 for clips under 3 s.
     public static func frameCount(forDuration duration: TimeInterval) -> Int { duration < 3 ? 6 : 8 }
 
+    /// A sample that times out or is unreadable is discarded: `sampled` is false and `sampleIncomplete` is true
+    /// (callers must not cache such signals as a complete result). Cancellation throws.
     /// `asset` is only used when `sample` is true; a nil or unreadable asset yields unsampled signals.
     public func analyse(poster: CGImage, asset: AVAsset?, duration: TimeInterval, sample: Bool,
                         timeout: TimeInterval = 60) async throws -> VideoSignals {
         let p = try await worker.analyse(poster)
         var frames: [VideoFrameSignals] = []
+        var incomplete = false
         if sample, let asset {
-            let images = try await sampler.sample(asset, count: Self.frameCount(forDuration: duration),
+            let sampled = try await sampler.sample(asset, count: Self.frameCount(forDuration: duration),
                                                   maxPixel: Self.frameMaxPixel, timeout: timeout)
+            incomplete = !sampled.complete
+            let images = sampled.complete ? sampled.frames : []
             frames = try await withThrowingTaskGroup(of: (Int, VideoFrameSignals).self) { group in
                 for (i, image) in images.enumerated() {
                     group.addTask { (i, try await frameSignals(image)) }
@@ -35,7 +40,7 @@ public struct VideoAnalyzer: Sendable {
                 return out.sorted { $0.0 < $1.0 }.map(\.1)
             }
         }
-        return VideoSignals(duration: duration, posterDHash: p.dHash, posterPrint: p.featurePrint, frames: frames)
+        return VideoSignals(duration: duration, posterDHash: p.dHash, posterPrint: p.featurePrint, frames: frames, sampleIncomplete: incomplete)
     }
 
     private func frameSignals(_ image: CGImage) async throws -> VideoFrameSignals {
