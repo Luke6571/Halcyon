@@ -66,6 +66,7 @@ struct CleanUpView: View {
         ToolbarItem {
             Menu {
                 Picker("Sort", selection: $model.sortOrder) {
+                    Text("Most likely to delete").tag(CleanUpModel.SortOrder.mostLikelyToDelete)
                     Text("Newest first").tag(CleanUpModel.SortOrder.newestFirst)
                     Text("Oldest first").tag(CleanUpModel.SortOrder.oldestFirst)
                 }.pickerStyle(.inline)

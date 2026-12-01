@@ -284,6 +284,21 @@ final class CleanUpModelTests: XCTestCase {
         XCTAssertEqual(m.groups.compactMap(\.keeper?.id), ["a1", "a2"])
     }
 
+    func test_mostLikelyToDelete_isDefault_andOrdersMaybe() throws {
+        let (m, _, _) = try makeModel()
+        XCTAssertEqual(m.sortOrder, .mostLikelyToDelete)
+        // Newest first would be doc, blurry, saved; likelihood puts the saved image first and the document last.
+        m.applyForTesting(AnalysisResult(suggestions: [
+            clutter("doc", .document, ticked: false, offset: 3000),
+            clutter("blurry", .blurry, ticked: false, offset: 2000),
+            clutter("saved", .savedImage, ticked: false, offset: 1000),
+        ], unavailableCount: 0, analyzedCount: 3))
+        m.tab = .maybe
+        XCTAssertEqual(m.visibleItems.map(\.id), ["saved", "blurry", "doc"])
+        m.sortOrder = .newestFirst
+        XCTAssertEqual(m.visibleItems.map(\.id), ["doc", "blurry", "saved"])
+    }
+
     func test_deleteTicked_withNothingTicked_doesNothing() async throws {
         let (m, lib, _) = try makeModel()
         await m.analyse()
@@ -838,6 +853,7 @@ final class CleanUpModelTests: XCTestCase {
         let keeperInfo = info("a1", offset: 500, size: 2)
         let sugs = [clutter("b1", asset: early), dup, clutter("b2", asset: late)]
         m.applyForTesting(AnalysisResult(suggestions: sugs, unavailableCount: 0, analyzedCount: 3, keepers: ["a1": keeperInfo]))
+        m.sortOrder = .newestFirst
         XCTAssertEqual(m.groups.map { $0.suggestions[0].id }, ["b2", "b1x", "b1"], "newest first")
         m.sortOrder = .oldestFirst
         XCTAssertEqual(m.groups.map { $0.suggestions[0].id }, ["b1", "b1x", "b2"])

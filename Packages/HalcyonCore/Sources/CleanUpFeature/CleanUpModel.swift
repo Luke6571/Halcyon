@@ -59,10 +59,10 @@ extension ResultsFilter {
 @MainActor @Observable
 public final class CleanUpModel {
     public enum State: Equatable { case needsAccess, idle, analysing(AnalysisProgress), results, deleting }
-    public enum SortOrder: Sendable { case newestFirst, oldestFirst }
+    public enum SortOrder: Sendable { case mostLikelyToDelete, newestFirst, oldestFirst }
 
     public var range: DateRange
-    public var sortOrder: SortOrder = .newestFirst { didSet { regroup() } }
+    public var sortOrder: SortOrder = .mostLikelyToDelete { didSet { regroup() } }
     public private(set) var state: State = .idle
     public private(set) var suggestions: [Suggestion] = []
     public private(set) var groups: [SuggestionGroup] = []
@@ -147,6 +147,11 @@ public final class CleanUpModel {
     public func learnedScore(for assetID: String) -> Double? {
         guard let f = features[assetID] else { return nil }
         return preferences?.snapshot?.pRemove(f).map(Double.init)
+    }
+
+    /// How likely you are to want this suggestion deleted (0...1); drives the "Most likely to delete" sort.
+    public func deleteLikelihood(_ s: Suggestion) -> Double {
+        DeleteLikelihood.score(s, quality: qualityByID[s.id], semantic: semanticByID[s.id], learned: learnedScore(for: s.id))
     }
 
     /// True when Halcyon has learned from new answers since the last Analyse (the view shows a note).
@@ -604,17 +609,30 @@ public final class CleanUpModel {
             let members = buckets[gid]!
             return SuggestionGroup(id: gid, keeper: members[0].keeperID.flatMap { keepers[$0] }, suggestions: members)
         }
-        let newest = sortOrder == .newestFirst
+        let newest = sortOrder != .oldestFirst
         // Keeper-less (clutter) groups sort by their earliest member.
         func sortDate(_ g: SuggestionGroup) -> Date? {
             g.keeper?.creationDate ?? g.suggestions.compactMap(\.asset.creationDate).min()
         }
-        groups = built.sorted { a, b in
+        func byDate(_ a: SuggestionGroup, _ b: SuggestionGroup) -> Bool {
             switch (sortDate(a), sortDate(b)) {
             case let (x?, y?): return newest ? x > y : x < y
             case (_?, nil): return true
             default: return false
             }
+        }
+        guard sortOrder == .mostLikelyToDelete else { groups = built.sorted(by: byDate); return }
+        // Most likely first: members by score, groups by their best member; ties newest first.
+        var score: [String: Double] = [:]
+        for s in suggestions { score[s.id] = deleteLikelihood(s) }
+        let ranked = built.map { g in
+            SuggestionGroup(id: g.id, keeper: g.keeper,
+                            suggestions: g.suggestions.sorted { score[$0.id]! > score[$1.id]! })
+        }
+        func best(_ g: SuggestionGroup) -> Double { g.suggestions.map { score[$0.id]! }.max() ?? 0 }
+        groups = ranked.sorted { a, b in
+            let x = best(a), y = best(b)
+            return x != y ? x > y : byDate(a, b)
         }
     }
 }
