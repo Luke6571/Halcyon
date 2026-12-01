@@ -57,7 +57,7 @@ final class VideoCleanUpModelTests: XCTestCase {
             ],
             keepers: ["dupK": dupK, "takeK": takeK],
             largest: [big, rec, dupK, dupC, takeK, takeC, acc],
-            signals: [:], notCheckedInside: 2, analyzedCount: 7)
+            signals: [:], notCheckedInsideIDs: ["x", "y"], analyzedCount: 7, stoppedFetchingEarly: true)
         m.applyForTesting(result)
         return Fixture(model: m, lib: lib, cache: cache, assets: assets)
     }
@@ -71,6 +71,7 @@ final class VideoCleanUpModelTests: XCTestCase {
         XCTAssertEqual(Set(m.maybeItems.map(\.id)), ["takeC", "rec", "big"])
         XCTAssertEqual(m.recoverableBytes, 5100)
         XCTAssertEqual(m.notCheckedInside, 2)
+        XCTAssertTrue(m.stoppedFetchingEarly)
         XCTAssertEqual(m.largest.first?.id, "big")
         XCTAssertEqual(m.keeper(for: m.toDeleteItems.first { $0.id == "dupC" }!)?.id, "dupK")
     }
@@ -161,7 +162,7 @@ final class VideoCleanUpModelTests: XCTestCase {
         let keeperSug = sug(f.assets[0], keeper: nil, kind: .longBoring, ticked: true)
         m.applyForTesting(VideoAnalysisResult(
             suggestions: [sug(f.assets[1], keeper: "dupK", kind: .exactDuplicate), keeperSug],
-            keepers: ["dupK": f.assets[0]], largest: [], signals: [:], notCheckedInside: 0, analyzedCount: 2))
+            keepers: ["dupK": f.assets[0]], largest: [], signals: [:], notCheckedInsideIDs: [], analyzedCount: 2))
         await m.deleteTicked()
         var requests = await f.lib.deleteRequests
         XCTAssertEqual(requests, [["dupK"]])
@@ -186,7 +187,7 @@ final class VideoCleanUpModelTests: XCTestCase {
         let fav = video("dupK", offset: 0, size: 5000, fav: true)
         m.applyForTesting(VideoAnalysisResult(
             suggestions: [sug(f.assets[1], keeper: "dupK", kind: .exactDuplicate)],
-            keepers: ["dupK": fav], largest: [], signals: [:], notCheckedInside: 0, analyzedCount: 2))
+            keepers: ["dupK": fav], largest: [], signals: [:], notCheckedInsideIDs: [], analyzedCount: 2))
         XCTAssertFalse(m.deleteBoth("dupC"))
         XCTAssertNotNil(m.noticeMessage)
     }
@@ -222,6 +223,19 @@ final class VideoCleanUpModelTests: XCTestCase {
         XCTAssertFalse(m.suggestions.contains { $0.id == "big" || $0.id == "acc" })
         XCTAssertEqual(Set(try f.cache.labels().filter { $0.source == "videos-delete" }.map(\.assetID)), ["big", "acc"])
         XCTAssertEqual(m.state, .results)
+    }
+
+    func test_toggleLargest_refusesFavourites() throws {
+        let f = try makeModel()
+        let fav = video("rec", offset: 600, size: 9000, fav: true)
+        let m = f.model
+        m.applyForTesting(VideoAnalysisResult(
+            suggestions: [], keepers: [:], largest: [fav, f.assets[6]], signals: [:],
+            notCheckedInsideIDs: [], analyzedCount: 2))
+        m.toggleLargest("rec")
+        XCTAssertTrue(m.largestTicked.isEmpty)
+        m.toggleLargest("big")
+        XCTAssertEqual(m.largestTicked, ["big"])
     }
 
     func test_cancelledDialog_noLabels() async throws {

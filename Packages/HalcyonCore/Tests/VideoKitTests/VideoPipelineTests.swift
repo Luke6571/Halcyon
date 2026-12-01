@@ -120,6 +120,53 @@ final class VideoPipelineTests: XCTestCase {
         XCTAssertTrue(r.suggestions.contains { $0.reason.contains("not checked inside") })
     }
 
+    func test_offline_flagsPerVideoIDs() async throws {
+        let a = info("a", at: 0, duration: 10), b = info("b", at: 0.5, duration: 10), c = info("c", at: 90_000, duration: 20)
+        let url = try await clip(0.5, seconds: 10)
+        let img = FixtureImages.checkerboard()
+        let lib = FakePhotoLibrary(assets: [a, b, c], thumbnails: ["a": img, "b": img, "c": img],
+                                   videos: ["a": url, "b": url, "c": url], iCloudOnlyVideos: ["a", "b"])
+        let r = try await pipeline(lib).run(range: range, allowNetwork: false, onProgress: { _ in })
+        XCTAssertEqual(r.notCheckedInsideIDs, ["a", "b"])
+        XCTAssertEqual(r.notCheckedInside, 2)
+        XCTAssertFalse(r.stoppedFetchingEarly)
+    }
+
+    func test_offline_stopsRequestingAfterThreeFailures() async throws {
+        let assets = (0..<8).map { info("v\($0)", at: Double($0), duration: 10) }
+        let url = try await clip(0.5, seconds: 10)
+        let img = FixtureImages.checkerboard()
+        let ids = assets.map(\.id)
+        let lib = FakePhotoLibrary(assets: assets, thumbnails: Dictionary(uniqueKeysWithValues: ids.map { ($0, img) }),
+                                   videos: Dictionary(uniqueKeysWithValues: ids.map { ($0, url) }), iCloudOnlyVideos: Set(ids))
+        let cache = try AnalysisCache(path: ":memory:")
+        let r = try await pipeline(lib, cache: cache).run(range: range, allowNetwork: false, onProgress: { _ in })
+        let total = await lib.videoRequests.values.reduce(0, +)
+        // 3 failures trip it; up to (maxConcurrentSampling - 1) requests may already be in flight.
+        XCTAssertGreaterThanOrEqual(total, 3)
+        XCTAssertLessThanOrEqual(total, 3 + VideoThresholds.maxConcurrentSampling - 1)
+        XCTAssertTrue(r.stoppedFetchingEarly)
+        XCTAssertEqual(r.notCheckedInside, 8)
+        XCTAssertEqual(r.notCheckedInsideIDs, Set(ids))
+        XCTAssertEqual(r.analyzedCount, 8)
+        // Skipped ones are poster-only and not cached: a second run asks again.
+        let r2 = try await pipeline(lib, cache: cache).run(range: range, allowNetwork: false, onProgress: { _ in })
+        XCTAssertEqual(r2.notCheckedInside, 8)
+    }
+
+    func test_fetchBreaker_tripsAfterThreeConsecutive_successResets() {
+        let breaker = FetchBreaker(limit: 3)
+        breaker.record(success: false); breaker.record(success: false)
+        XCTAssertFalse(breaker.isTripped)
+        breaker.record(success: true)
+        breaker.record(success: false); breaker.record(success: false)
+        XCTAssertFalse(breaker.isTripped)
+        breaker.record(success: false)
+        XCTAssertTrue(breaker.isTripped)
+        breaker.record(success: true)
+        XCTAssertTrue(breaker.isTripped, "stays tripped for the rest of the run")
+    }
+
     func test_offline_notCached_retriedNextRun() async throws {
         let a = info("a", at: 0, duration: 2)
         let url = try await clip(0.02, seconds: 2)

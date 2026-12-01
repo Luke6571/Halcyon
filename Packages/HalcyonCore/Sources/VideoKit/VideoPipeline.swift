@@ -25,17 +25,50 @@ public struct VideoAnalysisResult: Sendable {
     /// assetID -> signals, for every video that could be analysed (at least from its poster).
     public let signals: [String: VideoSignals]
     /// Videos that needed a look inside but could not be sampled (offline, setting off, timed out).
-    public let notCheckedInside: Int
+    public let notCheckedInsideIDs: Set<String>
     public let analyzedCount: Int
+    /// The run stopped asking for iCloud copies after repeated failures; the rest were treated as poster-only.
+    public let stoppedFetchingEarly: Bool
+    public var notCheckedInside: Int { notCheckedInsideIDs.count }
 
     public init(suggestions: [Suggestion], keepers: [String: AssetInfo], largest: [AssetInfo],
-                signals: [String: VideoSignals], notCheckedInside: Int, analyzedCount: Int) {
+                signals: [String: VideoSignals], notCheckedInsideIDs: Set<String>, analyzedCount: Int,
+                stoppedFetchingEarly: Bool = false) {
         self.suggestions = suggestions; self.keepers = keepers; self.largest = largest
-        self.signals = signals; self.notCheckedInside = notCheckedInside; self.analyzedCount = analyzedCount
+        self.signals = signals; self.notCheckedInsideIDs = notCheckedInsideIDs; self.analyzedCount = analyzedCount
+        self.stoppedFetchingEarly = stoppedFetchingEarly
     }
 }
 
+/// Stops a run from asking for iCloud copies once `limit` candidates in a row had none (unavailable or timed out).
+/// A successful fetch resets the count. Stays tripped for the rest of the run.
+final class FetchBreaker: @unchecked Sendable {
+    private let lock = NSLock()
+    private let limit: Int
+    private var failures = 0
+    private var tripped = false
+    private var skipped = false
+
+    init(limit: Int) { self.limit = limit }
+
+    var isTripped: Bool { lock.withLock { tripped } }
+    /// True once at least one candidate was skipped because the breaker had tripped.
+    var didSkip: Bool { lock.withLock { skipped } }
+
+    func record(success: Bool) {
+        lock.withLock {
+            if success { failures = 0; return }
+            failures += 1
+            if failures >= limit { tripped = true }
+        }
+    }
+
+    func noteSkipped() { lock.withLock { skipped = true } }
+}
+
 public actor VideoPipeline {
+    static let consecutiveFetchFailureLimit = 3
+
     private static let posterMaxPixel = 512
     private static let posterConcurrency = 4
     /// Stand-in duration for a video whose length is unknown (nil in Photos and not measurable). It sits between
@@ -92,6 +125,7 @@ public actor VideoPipeline {
         let candidates = Self.candidateIDs(videos)
         let library = self.library, cache = self.cache, analyzer = self.analyzer
         let timeout = sampleTimeout
+        let breaker = FetchBreaker(limit: Self.consecutiveFetchFailureLimit)
 
         // 1. Cache first; everything else gets poster-only signals (cached unless it still needs sampling).
         var outcomes: [String: Outcome] = [:]
@@ -125,7 +159,7 @@ public actor VideoPipeline {
         onProgress(VideoProgress(phase: .sampling, processed: 0, total: toSample.count))
         let phase2: [Outcome] = try await Self.boundedMap(toSample, limit: VideoThresholds.maxConcurrentSampling, work: { info in
             try await Self.sample(info, library: library, cache: cache, analyzer: analyzer,
-                                  allowNetwork: allowNetwork, timeout: timeout)
+                                  allowNetwork: allowNetwork, timeout: timeout, breaker: breaker)
         }, each: {
             sampled += 1
             onProgress(VideoProgress(phase: .sampling, processed: sampled, total: toSample.count))
@@ -148,8 +182,8 @@ public actor VideoPipeline {
         }
         onProgress(VideoProgress(phase: .grouping, processed: 1, total: 1))
         return VideoAnalysisResult(suggestions: suggestions, keepers: keepers, largest: largest, signals: signals,
-                                   notCheckedInside: outcomes.values.filter(\.notChecked).count,
-                                   analyzedCount: signals.count)
+                                   notCheckedInsideIDs: Set(outcomes.filter { $0.value.notChecked }.keys),
+                                   analyzedCount: signals.count, stoppedFetchingEarly: breaker.didSkip)
     }
 
     /// Ids of videos worth looking inside: very short, long, or with another video within the takes window.
@@ -205,10 +239,15 @@ public actor VideoPipeline {
     /// retried forever). An unavailable copy or a timeout is never cached and counts as not checked inside.
     private static func sample(
         _ info: AssetInfo, library: any PhotoLibrary, cache: AnalysisCache, analyzer: VideoAnalyzer,
-        allowNetwork: Bool, timeout: TimeInterval
+        allowNetwork: Bool, timeout: TimeInterval, breaker: FetchBreaker
     ) async throws -> Outcome {
         guard let poster = try await poster(info, library: library, allowNetwork: allowNetwork) else {
             return Outcome(signals: nil, notChecked: true)
+        }
+        if breaker.isTripped {
+            breaker.noteSkipped()
+            let s = try await analyse(analyzer, poster: poster, asset: nil, info: info, sample: false, timeout: timeout)
+            return Outcome(signals: s, notChecked: true)
         }
         let asset: AVAsset?
         do {
@@ -219,6 +258,7 @@ public actor VideoPipeline {
             asset = nil
         }
         guard let asset else {
+            breaker.record(success: false)
             let s = try await analyse(analyzer, poster: poster, asset: nil, info: info, sample: false, timeout: timeout)
             return Outcome(signals: s, notChecked: true)
         }
@@ -234,6 +274,7 @@ public actor VideoPipeline {
                                              sample: false, timeout: timeout)
             return Outcome(signals: fallback, notChecked: true)
         }
+        breaker.record(success: s.sampled || s.sampleUnreadable)
         if s.sampled {
             try? await cache.upsertVideoAsync(assetID: info.id, modificationDate: info.modificationDate, s)
             return Outcome(signals: s)

@@ -30,7 +30,7 @@ final class VideoDiagnosticsTests: XCTestCase {
         m.applyForTesting(VideoAnalysisResult(
             suggestions: [Suggestion(id: "a", asset: a, groupID: UUID(), keeperID: nil, reason: "Short, \"dark\"",
                                      startsTicked: true, kind: .video(.accidental))],
-            keepers: [:], largest: [b, a, c], signals: ["a": sigA, "b": sigB], notCheckedInside: 1, analyzedCount: 2))
+            keepers: [:], largest: [b, a, c], signals: ["a": sigA, "b": sigB], notCheckedInsideIDs: ["b", "c"], analyzedCount: 2))
         return m
     }
 
@@ -45,6 +45,24 @@ final class VideoDiagnosticsTests: XCTestCase {
         XCTAssertTrue(rows[1].notCheckedInside)   // sample timed out
         XCTAssertTrue(rows[2].notCheckedInside)   // no signals at all
         XCTAssertNil(rows[2].signals)
+    }
+
+    func test_offlineCandidate_flaggedTrue_sampledFalse() throws {
+        let a = video("a", offset: 0, size: 1000, duration: 2)
+        let b = video("b", offset: 100, size: 9000, duration: 120)
+        let lib = FakePhotoLibrary(assets: [a, b])
+        let cache = try AnalysisCache(path: ":memory:")
+        let m = VideoCleanUpModel(library: lib, pipeline: VideoPipeline(library: lib, cache: cache, worker: VisionWorker(), semantic: nil), cache: cache)
+        let print0 = FeaturePrint(data: Data(), elementCount: 0)
+        // "a" was sampled; "b" is an offline candidate that has poster-only signals (not sampleIncomplete).
+        let sigA = VideoSignals(duration: 2, posterDHash: 1, posterPrint: print0, frames: [])
+        let sigB = VideoSignals(duration: 120, posterDHash: 2, posterPrint: print0, frames: [])
+        m.applyForTesting(VideoAnalysisResult(
+            suggestions: [], keepers: [:], largest: [b, a], signals: ["a": sigA, "b": sigB],
+            notCheckedInsideIDs: ["b"], analyzedCount: 2))
+        let rows = m.diagnosticsRows()
+        XCTAssertFalse(rows[0].notCheckedInside)
+        XCTAssertTrue(rows[1].notCheckedInside)
     }
 
     func test_csv_headerAndQuoting() throws {

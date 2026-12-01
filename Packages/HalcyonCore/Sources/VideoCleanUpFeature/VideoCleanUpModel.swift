@@ -57,6 +57,8 @@ public final class VideoCleanUpModel {
     public private(set) var errorMessage: String?
     public private(set) var noticeMessage: String?
     public private(set) var notCheckedInside = 0
+    public private(set) var stoppedFetchingEarly = false
+    private var notCheckedIDs: Set<String> = []
     public private(set) var analyzedCount = 0
     /// Every video in the range, largest file first.
     public private(set) var largest: [AssetInfo] = []
@@ -124,7 +126,7 @@ public final class VideoCleanUpModel {
             return VideoDiagnosticsRow(
                 index: i + 1, asset: a, kind: s.map { Self.videoKindName($0.kind) } ?? "-", reason: s?.reason ?? "",
                 ticked: ticked.contains(a.id) && !(s.map(isKept) ?? false), signals: sig,
-                notCheckedInside: sig == nil || sig?.sampleIncomplete == true)
+                notCheckedInside: notCheckedIDs.contains(a.id))
         }
     }
 
@@ -372,6 +374,8 @@ public final class VideoCleanUpModel {
         signalsByID = [:]
         largest = []
         largestTicked = []
+        notCheckedIDs = []
+        stoppedFetchingEarly = false
         regroup()
     }
 
@@ -471,7 +475,7 @@ public final class VideoCleanUpModel {
     // MARK: Largest
 
     public func toggleLargest(_ id: String) {
-        guard state == .results, largest.contains(where: { $0.id == id }) else { return }
+        guard state == .results, let asset = largest.first(where: { $0.id == id }), !asset.isFavorite else { return }
         if !largestTicked.insert(id).inserted { largestTicked.remove(id) }
     }
 
@@ -540,7 +544,9 @@ public final class VideoCleanUpModel {
         signalsByID = result.signals
         largest = result.largest
         largestTicked = []
+        notCheckedIDs = result.notCheckedInsideIDs
         notCheckedInside = result.notCheckedInside
+        stoppedFetchingEarly = result.stoppedFetchingEarly
         analyzedCount = result.analyzedCount
         filter = .all
         keptMap = (try? cache.keptModificationDates()) ?? [:]

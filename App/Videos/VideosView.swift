@@ -26,6 +26,16 @@ struct VideosView: View {
             case .results, .deleting:
                 VStack(spacing: 0) {
                     if let notice = model.noticeMessage { noticeBanner(notice) }
+                    if model.stoppedFetchingEarly {
+                        HStack(spacing: 8) {
+                            Image(systemName: "icloud.slash")
+                            Text("iCloud copies weren't reachable, so some videos weren't checked inside. Analyse again when online.")
+                            Spacer()
+                        }
+                        .font(.callout)
+                        .padding(.horizontal, 20).padding(.vertical, 8)
+                        .background(.yellow.opacity(0.15))
+                    }
                     if model.largest.isEmpty && model.suggestions.isEmpty { emptyState } else { results }
                 }
             }

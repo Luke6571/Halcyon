@@ -31,6 +31,7 @@ struct LargestVideosView: View {
             Toggle("", isOn: Binding(get: { ticked }, set: { _ in model.toggleLargest(asset.id) }))
                 .toggleStyle(.checkbox)
                 .labelsHidden()
+                .disabled(asset.isFavorite)
             VideoPoster(library: library, assetID: asset.id, maxPixel: 160)
                 .frame(width: 64, height: 64)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
@@ -43,11 +44,13 @@ struct LargestVideosView: View {
             }
             Spacer()
             if asset.isFavorite {
-                Image(systemName: "heart.fill").foregroundStyle(.secondary).help("Favourite: Halcyon won't delete it")
+                Label("Favourite", systemImage: "heart.fill")
+                    .labelStyle(.titleAndIcon).font(.caption).foregroundStyle(.secondary)
+                    .help("Favourite: Halcyon won't delete it")
             }
         }
         .contentShape(Rectangle())
-        .onTapGesture { model.toggleLargest(asset.id) }
+        .onTapGesture { if !asset.isFavorite { model.toggleLargest(asset.id) } }
         .accessibilityElement(children: .combine)
     }
 

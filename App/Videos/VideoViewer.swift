@@ -14,6 +14,8 @@ struct VideoViewer: View {
     @Binding var currentID: String?
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
+    /// Bumped by Space; each pane toggles its own player.
+    @State private var playPauseToken = 0
 
     private var items: [Suggestion] { model.visibleItems }
     private var index: Int? { items.firstIndex { $0.id == currentID } }
@@ -55,7 +57,7 @@ struct VideoViewer: View {
                     .disabled(!hasKeeper)
                 Button("Swap (S)") { _ = actOnCurrent(model.swapKeeper) }
                     .disabled(!hasKeeper)
-                Text("D delete · M maybe · K keep · B delete both · S swap · Esc close")
+                Text("D delete · M maybe · K keep · B delete both · S swap · Space play · Esc close")
                     .font(.caption).foregroundStyle(.secondary)
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
@@ -70,6 +72,7 @@ struct VideoViewer: View {
         .onKeyPress(.leftArrow) { step(-1); return .handled }
         .onKeyPress(.rightArrow) { step(1); return .handled }
         .onKeyPress(.escape) { dismiss(); return .handled }
+        .onKeyPress(.space) { playPauseToken += 1; return .handled }
         .onKeyPress(characters: ["d", "D"]) { _ in moveCurrent(to: .toDelete) }
         .onKeyPress(characters: ["m", "M"]) { _ in moveCurrent(to: .maybe) }
         .onKeyPress(characters: ["k", "K"]) { _ in moveCurrent(to: .kept) }
@@ -129,7 +132,7 @@ struct VideoViewer: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.headline)
             Text(reason ?? " ").font(.callout).foregroundStyle(.secondary).lineLimit(2)
-            VideoPlayerPane(library: library, assetID: asset.id)
+            VideoPlayerPane(library: library, assetID: asset.id, playPauseToken: playPauseToken)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
@@ -148,6 +151,7 @@ struct VideoViewer: View {
 private struct VideoPlayerPane: View {
     let library: any PhotoLibrary
     let assetID: String
+    let playPauseToken: Int
     @State private var player: AVPlayer?
     @State private var loading = true
     @State private var failed = false
@@ -156,7 +160,7 @@ private struct VideoPlayerPane: View {
         ZStack {
             Rectangle().fill(.quaternary)
             if let player {
-                VideoPlayer(player: player)
+                NonFocusablePlayerView(player: player)
             } else if loading {
                 ProgressView()
             } else if failed {
@@ -180,6 +184,10 @@ private struct VideoPlayerPane: View {
             }
             loading = false
         }
+        .onChange(of: playPauseToken) {
+            guard let player else { return }
+            if player.timeControlStatus == .paused { player.play() } else { player.pause() }
+        }
         .onDisappear { release() }
     }
 
@@ -187,5 +195,25 @@ private struct VideoPlayerPane: View {
         player?.pause()
         player?.replaceCurrentItem(with: nil)
         player = nil
+    }
+}
+
+/// An AVPlayerView that never takes keyboard focus, so the viewer's shortcuts keep working after a click on Play.
+private final class NonFocusableAVPlayerView: AVPlayerView {
+    override var acceptsFirstResponder: Bool { false }
+}
+
+private struct NonFocusablePlayerView: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = NonFocusableAVPlayerView()
+        view.controlsStyle = .inline
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        if view.player !== player { view.player = player }
     }
 }
