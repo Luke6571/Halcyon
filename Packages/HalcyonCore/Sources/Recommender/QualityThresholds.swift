@@ -12,6 +12,15 @@ public enum QualityThresholds {
     public static let accidentalAesthetics = -0.5
     public static let accidentalMeanLuma = 0.08
     public static let lowQualityAesthetics = -0.3
+    // Semantic
+    public static let semanticMaybe = 0.50
+    public static let blackProbability = 0.80
+    public static let blackMeanLuma = 0.15
+    public static let screenTick = 0.85
+    public static let plainSurfaceTick = 0.85
+    public static let plainSurfaceTickAesthetics = 0.0
+    public static let foodMaxAesthetics = 0.3
+    public static let sceneryMaxAesthetics = 0.0
     // Keeper margins (differences smaller than these never flip a keeper)
     public static let faceQualityMargin = 0.1
     public static let sharpnessRatio = 1.3

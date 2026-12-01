@@ -109,4 +109,75 @@ final class ClutterClassifierTests: XCTestCase {
     func test_precedence_accidentalBeatsVeryBlurry() {
         check(q(sharp: 0.0001, luma: 0.1, aes: -0.9), .accidental, "Looks like an accidental shot", true)
     }
+
+    // MARK: Semantic rules
+    private func sem(_ c: SemanticCategory?, _ p: Double, black: Double = 0) -> SemanticMatch {
+        SemanticMatch(category: c, probability: p, blackProbability: black)
+    }
+    private func checkSem(_ s: QualitySignals?, _ m: SemanticMatch, _ kind: ClutterKind?, _ reason: String = "",
+                          _ ticked: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+        let c = ClutterClassifier.classify(asset("a"), s, semantic: m)
+        XCTAssertEqual(c?.kind, kind, file: file, line: line)
+        if kind != nil {
+            XCTAssertEqual(c?.reason, reason, file: file, line: line)
+            XCTAssertEqual(c?.startsTicked, ticked, file: file, line: line)
+        }
+    }
+
+    func test_screen_tickedWhenStrongNoFaces() {
+        checkSem(q(), sem(.screen, 0.9), .screen, "Photo of a screen", true)
+        checkSem(q(faces: 1), sem(.screen, 0.9), .screen, "Photo of a screen", false)
+        checkSem(q(), sem(.screen, 0.7), .screen, "Photo of a screen", false)
+    }
+    func test_plainSurface_tickNeedsLowAesthetics() {
+        checkSem(q(aes: -0.2), sem(.plainSurface, 0.9), .plainSurface, "Plain surface", true)
+        checkSem(q(aes: 0.2), sem(.plainSurface, 0.9), .plainSurface, "Plain surface", false)
+        checkSem(q(), sem(.plainSurface, 0.9), .plainSurface, "Plain surface", false)
+        checkSem(q(aes: -0.2, faces: 1), sem(.plainSurface, 0.9), .plainSurface, "Plain surface", false)
+        checkSem(q(aes: -0.2), sem(.plainSurface, 0.7), .plainSurface, "Plain surface", false)
+    }
+    func test_food_onlyWhenMediocre() {
+        checkSem(q(aes: 0.5), sem(.food, 0.8), nil)
+        checkSem(q(), sem(.food, 0.8), nil)
+        checkSem(q(aes: 0.1), sem(.food, 0.8), .food, "Food photo", false)
+    }
+    func test_scenery_onlyWhenBelowZero() {
+        checkSem(q(aes: 0.1), sem(.scenery, 0.8), nil)
+        checkSem(q(aes: -0.1), sem(.scenery, 0.8), .scenery, "Scenery shot", false)
+    }
+    func test_otherCategories_reasonsAndMaybe() {
+        checkSem(q(), sem(.receipt, 0.6), .receipt, "Receipt")
+        checkSem(q(), sem(.document, 0.6), .document, "Document")
+        checkSem(q(), sem(.note, 0.6), .note, "Whiteboard or handwritten note")
+        checkSem(q(), sem(.ticketSign, 0.6), .ticketSign, "Ticket or sign")
+        checkSem(q(), sem(.savedImage, 0.6), .savedImage, "Saved image (wallpaper, meme, graphic)")
+    }
+    func test_black_newRule() {
+        checkSem(q(luma: 0.10), sem(nil, 0, black: 0.9), .dark, "Almost completely black", true)
+        checkSem(q(luma: 0.2), sem(nil, 0, black: 0.9), nil)
+        checkSem(q(luma: 0.10), sem(nil, 0, black: 0.7), nil)
+    }
+    func test_semantic_beatsUtility_losesToVeryBlurry() {
+        checkSem(q(util: true), sem(.receipt, 0.7), .receipt, "Receipt")
+        checkSem(q(sharp: 0.0001, aes: -0.4), sem(.receipt, 0.9), .veryBlurry, "Very blurry", true)
+    }
+    func test_semantic_losesToScreenshotFlag() {
+        let c = ClutterClassifier.classify(asset("a", shot: true), q(), semantic: sem(.receipt, 0.9))
+        XCTAssertEqual(c?.kind, .screenshot)
+    }
+    func test_nilQuality_noSemantic() {
+        checkSem(nil, sem(.screen, 0.95), nil)
+    }
+    func test_album_neverTicked() {
+        let a = asset("a", album: true)
+        let out = ClutterClassifier.suggestions(
+            for: [a], quality: { _ in self.q() }, semantic: { _ in self.sem(.screen, 0.95) }, excluding: [])
+        XCTAssertEqual(out.count, 1)
+        XCTAssertFalse(out[0].startsTicked)
+        XCTAssertEqual(out[0].reason, "Photo of a screen · in an album")
+    }
+    func test_nilSemantic_matchesPreviousBehaviour() {
+        let out = ClutterClassifier.suggestions(for: [asset("a")], quality: { _ in self.q(sharp: 0.001) }, excluding: [])
+        XCTAssertEqual(out.first?.kind, .clutter(.blurry))
+    }
 }

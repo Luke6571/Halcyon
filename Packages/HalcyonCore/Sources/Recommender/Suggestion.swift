@@ -3,6 +3,7 @@ import LibraryKit
 
 public enum ClutterKind: String, Sendable, Hashable, CaseIterable {
     case dark, accidental, veryBlurry, screenshot, utility, blurry, lowQuality
+    case screen, receipt, document, note, ticketSign, savedImage, food, plainSurface, scenery
 }
 
 public enum SuggestionKind: Sendable, Hashable {

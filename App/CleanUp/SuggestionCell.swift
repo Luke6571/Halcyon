@@ -72,6 +72,15 @@ struct SuggestionCell: View {
         case .accidental: return ("hand.raised", "Accidental shot")
         case .utility: return ("doc.text", "Utility photo")
         case .lowQuality: return ("wand.and.stars.inverse", "Low quality")
+        case .screen: return ("ipad.landscape", "Photo of a screen")
+        case .receipt: return ("receipt", "Receipt")
+        case .document: return ("doc.text", "Document")
+        case .note: return ("note.text", "Whiteboard or note")
+        case .ticketSign: return ("signpost.right", "Ticket or sign")
+        case .savedImage: return ("photo.artframe", "Saved image")
+        case .food: return ("fork.knife", "Food photo")
+        case .plainSurface: return ("square.dashed", "Plain surface")
+        case .scenery: return ("mountain.2", "Scenery shot")
         }
     }
 

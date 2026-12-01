@@ -25,7 +25,12 @@ extension ResultsFilter {
         case (.screenshots, .clutter(.screenshot)): return true
         case (.blurry, .clutter(.veryBlurry)), (.blurry, .clutter(.blurry)): return true
         case (.otherClutter, .clutter(.dark)), (.otherClutter, .clutter(.accidental)),
-             (.otherClutter, .clutter(.utility)), (.otherClutter, .clutter(.lowQuality)): return true
+             (.otherClutter, .clutter(.utility)), (.otherClutter, .clutter(.lowQuality)),
+             (.otherClutter, .clutter(.screen)), (.otherClutter, .clutter(.receipt)),
+             (.otherClutter, .clutter(.document)), (.otherClutter, .clutter(.note)),
+             (.otherClutter, .clutter(.ticketSign)), (.otherClutter, .clutter(.savedImage)),
+             (.otherClutter, .clutter(.food)), (.otherClutter, .clutter(.plainSurface)),
+             (.otherClutter, .clutter(.scenery)): return true
         default: return false
         }
     }
