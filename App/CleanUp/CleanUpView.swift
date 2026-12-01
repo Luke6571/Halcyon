@@ -10,6 +10,7 @@ struct CleanUpView: View {
     @State private var viewerID: String?
     @State private var confirmingReset = false
     @FocusState private var gridFocused: Bool
+    @State private var gridWidth: CGFloat = 0
 
     var body: some View {
         Group {
@@ -173,6 +174,16 @@ struct CleanUpView: View {
             .onAppear { gridFocused = true }
             .onKeyPress(.leftArrow) { moveSelection(-1) }
             .onKeyPress(.rightArrow) { moveSelection(1) }
+            .onKeyPress(.upArrow) { moveSelection(-columns) }
+            .onKeyPress(.downArrow) { moveSelection(columns) }
+            .onKeyPress(characters: ["d", "D"]) { _ in moveSelected(to: .toDelete) }
+            .onKeyPress(characters: ["m", "M"]) { _ in moveSelected(to: .maybe) }
+            .onKeyPress(characters: ["k", "K"]) { _ in moveSelected(to: .kept) }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
+            .onChange(of: currentItems.map(\.id), initial: true) { _, ids in
+                if let selectedID, ids.contains(selectedID) { return }
+                selectedID = ids.first
+            }
             .onKeyPress(.space) {
                 guard let selectedID, currentItems.contains(where: { $0.id == selectedID }) else { return .ignored }
                 viewerID = selectedID
@@ -185,8 +196,32 @@ struct CleanUpView: View {
 
     private func moveSelection(_ delta: Int) -> KeyPress.Result {
         let items = currentItems
-        guard let i = items.firstIndex(where: { $0.id == selectedID }), items.indices.contains(i + delta) else { return .ignored }
-        selectedID = items[i + delta].id
+        guard !items.isEmpty else { return .ignored }
+        guard let i = items.firstIndex(where: { $0.id == selectedID }) else {
+            selectedID = items.first?.id
+            return .handled
+        }
+        let target = min(max(i + delta, 0), items.count - 1)
+        guard target != i else { return .ignored }
+        selectedID = items[target].id
+        return .handled
+    }
+
+    /// Columns in the adaptive grid: 20 pt padding each side, 16 pt spacing.
+    private var columns: Int {
+        max(1, Int((gridWidth - 40 + 16) / (SuggestionCell.side + 16)))
+    }
+
+    /// Sends the selected photo to another tab and selects the photo that takes its place.
+    private func moveSelected(to tab: ResultsTab) -> KeyPress.Result {
+        guard model.state == .results, tab != model.tab, let id = selectedID else { return .ignored }
+        let items = currentItems
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return .ignored }
+        let next = items.indices.contains(i + 1) ? items[i + 1].id : (i > 0 ? items[i - 1].id : nil)
+        var moved = false
+        withAnimation(.snappy) { moved = model.move(id, to: tab) }
+        guard moved else { return .ignored }
+        selectedID = next
         return .handled
     }
 
@@ -216,6 +251,10 @@ struct CleanUpView: View {
         return HStack {
             Text("\(selected) of \(total) selected")
                 .foregroundStyle(.secondary)
+            Spacer()
+            Text("←→↑↓ select · D delete · M maybe · K keep · Space open")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
             Spacer()
             if model.state == .deleting { ProgressView().controlSize(.small) }
             Button(role: .destructive) { Task { await model.deleteTicked() } } label: {
