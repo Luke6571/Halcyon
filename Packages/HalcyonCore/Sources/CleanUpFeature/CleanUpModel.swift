@@ -117,9 +117,6 @@ public final class CleanUpModel {
         return preferences?.snapshot?.pRemove(f).map(Double.init)
     }
 
-    /// True when a learned model is active, so the viewer can show a score (or a dash for photos without one).
-    public var learnedScoreAvailable: Bool { preferences?.snapshot?.status.suggestionsActive ?? false }
-
     /// True when Halcyon has learned from new answers since the last Analyse (the view shows a note).
     public var learnedSinceAnalysis: Bool {
         guard state == .results, let current = preferences?.snapshot?.generation else { return false }

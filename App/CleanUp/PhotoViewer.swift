@@ -104,7 +104,7 @@ struct PhotoViewer: View {
     }
 
     private func learnedSuffix(_ id: String) -> String {
-        guard let p = model.learnedScore(for: id) else { return model.learnedScoreAvailable ? " · Learned –" : "" }
+        guard let p = model.learnedScore(for: id) else { return " · Learned –" }
         return " · Learned \(p.formatted(.percent.precision(.fractionLength(0)))) remove"
     }
 

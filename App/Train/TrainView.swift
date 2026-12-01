@@ -22,8 +22,14 @@ struct TrainView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle("Train")
-        .task { await model.start() }
-        .sheet(isPresented: $reviewing) { MarkedReviewSheet(library: library, model: model) }
+        .task {
+            if case .card = model.state { return }
+            await model.start()
+        }
+        .onChange(of: model.state) { _, new in
+            if case .card = new { focused = true }
+        }
+        .sheet(isPresented: $reviewing, onDismiss: { focused = true }) { MarkedReviewSheet(library: library, model: model) }
         .focusable()
         .focused($focused)
         .focusEffectDisabled()
@@ -108,7 +114,7 @@ struct TrainView: View {
         switch card {
         case .single(let a):
             TrainPhoto(library: library, asset: a)
-                .overlay(alignment: .top) { swipeHint(single: true) }
+                .overlay(alignment: .top) { swipeHint }
         case .pair(let l, let r):
             HStack(spacing: 20) {
                 TrainPhoto(library: library, asset: l, highlighted: offset < -Self.swipeThreshold)
@@ -117,7 +123,7 @@ struct TrainView: View {
         }
     }
 
-    @ViewBuilder private func swipeHint(single: Bool) -> some View {
+    @ViewBuilder private var swipeHint: some View {
         if abs(offset) > 30 {
             Text(offset < 0 ? "Remove" : "Keep")
                 .font(.title2.weight(.bold))
@@ -180,7 +186,8 @@ struct TrainView: View {
             case (.left, .pair): await model.choose(left: true)
             case (.right, .pair): await model.choose(left: false)
             }
-            offset = 0
+            var t = Transaction(); t.disablesAnimations = true
+            withTransaction(t) { offset = 0 }
             leaving = false
         }
     }
