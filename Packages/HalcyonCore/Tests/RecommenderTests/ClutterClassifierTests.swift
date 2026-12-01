@@ -157,6 +157,27 @@ final class ClutterClassifierTests: XCTestCase {
         checkSem(q(luma: 0.2), sem(nil, 0, black: 0.9), nil)
         checkSem(q(luma: 0.10), sem(nil, 0, black: 0.7), nil)
     }
+    func test_black_semanticRoute_notWithFaces() {
+        checkSem(q(luma: 0.10, faces: 1), sem(nil, 0, black: 0.9), nil)
+    }
+    func test_black_semanticRoute_notWithBrightSpots() {
+        checkSem(q(luma: 0.10, bright: 0.05), sem(nil, 0, black: 0.9), nil)
+    }
+    func test_black_semanticRoute_fewBrightPixelsNoFaces_dark() {
+        checkSem(q(luma: 0.10, bright: 0.01), sem(nil, 0, black: 0.9), .dark, "Almost completely black", true)
+    }
+    func test_boundary_blackAtExactlyPointEight() {
+        checkSem(q(luma: 0.10), sem(nil, 0, black: 0.80), .dark, "Almost completely black", true)
+    }
+    func test_boundary_screenTickAtExactly085() {
+        checkSem(q(), sem(.screen, 0.85), .screen, "Photo of a screen", true)
+        checkSem(q(), sem(.screen, 0.8499), .screen, "Photo of a screen", false)
+    }
+    func test_boundary_semanticMaybeAtExactlyHalf() {
+        checkSem(q(), sem(.receipt, 0.50), .receipt, "Receipt", false)
+        checkSem(q(), sem(.receipt, 0.4999), nil)
+    }
+
     func test_semantic_beatsUtility_losesToVeryBlurry() {
         checkSem(q(util: true), sem(.receipt, 0.7), .receipt, "Receipt")
         checkSem(q(sharp: 0.0001, aes: -0.4), sem(.receipt, 0.9), .veryBlurry, "Very blurry", true)

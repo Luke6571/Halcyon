@@ -55,8 +55,12 @@ struct HalcyonApp: App {
             log.error("semantic-prompts.json missing or unreadable; semantic categories are disabled")
             return nil
         }
+        guard let embedderID else {
+            log.error("Image embedder is missing; semantic categories are disabled")
+            return nil
+        }
         guard let classifier = SemanticClassifier(prompts: prompts, embedderID: embedderID) else {
-            log.error("Semantic prompts do not match the embedder; semantic categories are disabled")
+            log.error("Semantic prompts (embedder \(prompts.embedderID)) do not match the loaded embedder \(embedderID); semantic categories are disabled")
             return nil
         }
         return classifier

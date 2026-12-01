@@ -30,19 +30,40 @@ final class HabitRuleTests: XCTestCase {
 
     func test_habit_ticksMaybe_notFavouriteAlbumProtected() {
         let input = [maybe("a"), maybe("fav", fav: true), maybe("alb", album: true), maybe("prot")]
-        let out = HabitRule.apply(input, categoryOf: { _ in .food }, habits: [.food], protected: ["prot"])
+        let out = HabitRule.apply(input, categoryOf: { _ in .food }, habits: [.food], protected: ["prot"], hasFaces: { _ in false })
         XCTAssertEqual(out.map(\.startsTicked), [true, false, false, false])
     }
 
     func test_habit_appendsReason() {
-        let out = HabitRule.apply([maybe("a")], categoryOf: { _ in .food }, habits: [.food], protected: [])
+        let out = HabitRule.apply([maybe("a")], categoryOf: { _ in .food }, habits: [.food], protected: [], hasFaces: { _ in false })
         XCTAssertEqual(out[0].reason, "Food photo · you usually remove these")
     }
 
     func test_habit_otherCategoriesAndKindsUntouched() {
         let input = [maybe("a"), maybe("b", .blurry), maybe("c")]
-        let out = HabitRule.apply(input, categoryOf: { $0 == "c" ? .scenery : .food }, habits: [.food], protected: [])
+        let out = HabitRule.apply(input, categoryOf: { $0 == "c" ? .scenery : .food }, habits: [.food], protected: [], hasFaces: { _ in false })
         XCTAssertEqual(out.map(\.startsTicked), [true, false, false])
         XCTAssertEqual(out[1].reason, "Food photo")
+    }
+
+    func test_habit_doesNotTickScreenWithFaces() {
+        let input = [maybe("face", .screen), maybe("noface", .screen)]
+        let out = HabitRule.apply(input, categoryOf: { _ in .screen }, habits: [.screen], protected: [],
+                                  hasFaces: { $0 == "face" })
+        XCTAssertEqual(out.map(\.startsTicked), [false, true])
+        XCTAssertEqual(out[0].reason, "Food photo")
+    }
+
+    func test_habit_facesDoNotBlockOtherCategories() {
+        let out = HabitRule.apply([maybe("a")], categoryOf: { _ in .food }, habits: [.food], protected: [],
+                                  hasFaces: { _ in true })
+        XCTAssertTrue(out[0].startsTicked)
+    }
+
+    /// Guards the raw-string link `kind.rawValue == category.rawValue` in HabitRule.apply.
+    func test_everyClutterCategory_mapsToClutterKindWithSameRawValue() {
+        for c in SemanticCategory.allCases where c != .normal && c != .black {
+            XCTAssertNotNil(ClutterKind(rawValue: c.rawValue), "\(c)")
+        }
     }
 }

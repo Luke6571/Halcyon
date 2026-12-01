@@ -416,7 +416,7 @@ final class CleanUpModelTests: XCTestCase {
         XCTAssertTrue(ResultsFilter.learned.matches(s(.learned)))
         XCTAssertTrue(ResultsFilter.duplicates.matches(s(.exactDuplicate)))
         XCTAssertEqual(ResultsFilter.allCases.map(\.title), [
-            "All", "Duplicates", "Screens & screenshots", "Documents", "Saved images", "Food & scenery",
+            "All", "Duplicates", "Screens", "Documents", "Saved images", "Food & scenery",
             "Blurry & dark", "Other", "Learned"])
     }
 

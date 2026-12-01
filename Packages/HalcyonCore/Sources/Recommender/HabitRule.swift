@@ -18,16 +18,17 @@ public enum HabitRule {
         })
     }
 
-    /// Ticks Maybe semantic clutter of a habit category, unless it is a favourite, in an album or a protected keep.
+    /// Ticks Maybe semantic clutter of a habit category, unless it is a favourite, in an album, a protected keep,
+    /// or a screen photo with faces. Run this before `LearnedSuggester.adjust` so a learned demotion has the last word.
     public static func apply(
         _ clutter: [Suggestion], categoryOf: (String) -> SemanticCategory?, habits: Set<SemanticCategory>,
-        protected: Set<String>
+        protected: Set<String>, hasFaces: (String) -> Bool
     ) -> [Suggestion] {
         guard !habits.isEmpty else { return clutter }
         return clutter.map { s in
             guard case .clutter(let kind) = s.kind, !s.startsTicked, !s.asset.isFavorite, !s.asset.isInUserAlbum,
                   !protected.contains(s.id), let c = categoryOf(s.id), habits.contains(c),
-                  kind.rawValue == c.rawValue else { return s }
+                  kind.rawValue == c.rawValue, !(c == .screen && hasFaces(s.id)) else { return s }
             return Suggestion(id: s.id, asset: s.asset, groupID: s.groupID, keeperID: s.keeperID,
                               reason: s.reason + " · you usually remove these", startsTicked: true, kind: s.kind)
         }

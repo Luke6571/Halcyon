@@ -146,6 +146,15 @@ final class LearnedTests: XCTestCase {
         XCTAssertEqual(unq, [blurry, dark])
     }
 
+    func test_adjust_demotionDropsHabitSuffix() {
+        let ticked = Suggestion(id: "s", asset: asset("s"), groupID: UUID(), keeperID: nil,
+                                reason: "Photo of a screen · you usually remove these", startsTicked: true,
+                                kind: .clutter(.screen))
+        let out = LearnedSuggester.adjust([ticked], pRemove: { _ in 0.01 }, qualified: true, protected: [])
+        XCTAssertFalse(out[0].startsTicked)
+        XCTAssertEqual(out[0].reason, "Photo of a screen · you often keep photos like this")
+    }
+
     func test_adjust_neverPromotesProtectedOrAlbum_passesNonClutter() {
         let blurry = clutter("a", .blurry, "Blurry", ticked: false)
         let albumBlurry = clutter("c", .blurry, "Blurry · in an album", ticked: false, album: true)

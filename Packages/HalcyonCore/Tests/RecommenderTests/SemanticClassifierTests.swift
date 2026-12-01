@@ -35,6 +35,14 @@ final class SemanticClassifierTests: XCTestCase {
         XCTAssertEqual(m.probability, Double(exp(4.0) / (exp(4.0) + 2)), accuracy: 1e-4)
     }
 
+    func test_classify_exactlyHalf_isAMatch() throws {
+        let c = try XCTUnwrap(SemanticClassifier(prompts: prompts(), embedderID: id))
+        // logits 0, 0, -50: p(screen) = p(normal) = 0.5 exactly (black is ~0).
+        let m = try XCTUnwrap(c.classify(emb(0, 0, -50)))
+        XCTAssertEqual(m.probability, 0.5, accuracy: 1e-12)
+        XCTAssertEqual(m.category, .screen)
+    }
+
     func test_classify_normalWins_noCategory() throws {
         let c = try XCTUnwrap(SemanticClassifier(prompts: prompts(), embedderID: id))
         let m = try XCTUnwrap(c.classify(emb(0, 5, 0)))

@@ -179,7 +179,14 @@ public actor AnalysisPipeline {
                                                     semantic: { semanticByID[$0] }, excluding: grouped)
         var habits: Set<SemanticCategory> = []
         if let semantic {
-            let singles = (try? await cache.trainingSinglesAsync()) ?? []
+            let singles: [SingleSample]
+            do {
+                singles = try await cache.trainingSinglesAsync()
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                singles = []
+            }
             habits = HabitRule.habits(singles.compactMap { sample in
                 guard sample.features.version == PreferenceFeatures.version,
                       sample.features.values.count >= SemanticClassifier.embeddingCount else { return nil }
@@ -187,26 +194,31 @@ public actor AnalysisPipeline {
                 return (category: m?.category, isRemove: sample.isRemove)
             })
         }
-        var protectedKeeps = preference?.protectedKeeps
-        if protectedKeeps == nil, !habits.isEmpty {
-            let latest = (try? await cache.latestLabelsAsync()) ?? [:]
-            protectedKeeps = Set(latest.compactMap { $0.value ? nil : $0.key })
+        // Fail safe: if the protected keeps can't be determined, the habit rule is skipped entirely.
+        var protectedKeeps: Set<String>?
+        if !habits.isEmpty {
+            protectedKeeps = try await Self.protectedKeeps(snapshot: preference?.protectedKeeps) {
+                try await cache.latestLabelsAsync()
+            }
+            if protectedKeeps == nil { habits = [] }
         }
+        // Habit first, learned adjustment second, so a learned demotion has the last word.
+        let habitClutter = HabitRule.apply(clutter, categoryOf: { semanticByID[$0]?.category }, habits: habits,
+                                           protected: protectedKeeps ?? [],
+                                           hasFaces: { (qualityByID[$0]?.faceCount ?? 0) > 0 })
         var suggestions = duplicateSuggestions
         if let preference {
             let pRemove: (String) -> Double? = { id in
                 featuresByID[id].flatMap { preference.pRemove($0) }.map(Double.init)
             }
-            let adjusted = LearnedSuggester.adjust(clutter, pRemove: pRemove, qualified: preference.status.qualified,
+            let adjusted = LearnedSuggester.adjust(habitClutter, pRemove: pRemove, qualified: preference.status.qualified,
                                                    protected: preference.protectedKeeps)
             let learned = LearnedSuggester.suggestions(
                 for: analyzed.map(\.info), pRemove: pRemove, qualified: preference.status.qualified,
                 protected: preference.protectedKeeps, excluding: grouped.union(clutter.map(\.id)))
-            suggestions += HabitRule.apply(adjusted, categoryOf: { semanticByID[$0]?.category }, habits: habits,
-                                           protected: protectedKeeps ?? []) + learned
+            suggestions += adjusted + learned
         } else {
-            suggestions += HabitRule.apply(clutter, categoryOf: { semanticByID[$0]?.category }, habits: habits,
-                                           protected: protectedKeeps ?? [])
+            suggestions += habitClutter
         }
         let byID = Dictionary(groups.flatMap(\.members).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var keepers: [String: AssetInfo] = [:]
@@ -216,6 +228,22 @@ public actor AnalysisPipeline {
                               embeddings: embeddingByID, features: featuresByID,
                               semantic: semanticByID, habits: habits, preferenceGeneration: preference?.generation,
                               analyzedAssets: analyzed.map(\.info))
+    }
+
+    /// The protected keeps for the habit rule: the snapshot's when there is one, else the latest keep labels.
+    /// nil when they can't be read (the caller then skips the habit rule); cancellation is rethrown.
+    static func protectedKeeps(
+        snapshot: Set<String>?, load: () async throws -> [String: Bool]
+    ) async throws -> Set<String>? {
+        if let snapshot { return snapshot }
+        do {
+            let latest = try await load()
+            return Set(latest.compactMap { $0.value ? nil : $0.key })
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return nil
+        }
     }
 
     private struct Fingerprint: Sendable {

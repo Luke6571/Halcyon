@@ -21,7 +21,7 @@ public enum ResultsFilter: Sendable, CaseIterable {
         switch self {
         case .all: "All"
         case .duplicates: "Duplicates"
-        case .screens: "Screens & screenshots"
+        case .screens: "Screens"
         case .documents: "Documents"
         case .savedImages: "Saved images"
         case .foodScenery: "Food & scenery"

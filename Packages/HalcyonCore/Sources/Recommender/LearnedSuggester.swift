@@ -37,7 +37,9 @@ public enum LearnedSuggester {
                 return s.with(startsTicked: true, reason: s.reason + " · you usually remove these")
             }
             if s.startsTicked, p <= T.demote {
-                return s.with(startsTicked: false, reason: s.reason + " · you often keep photos like this")
+                let habitSuffix = " · you usually remove these"
+                let base = s.reason.hasSuffix(habitSuffix) ? String(s.reason.dropLast(habitSuffix.count)) : s.reason
+                return s.with(startsTicked: false, reason: base + " · you often keep photos like this")
             }
             return s
         }

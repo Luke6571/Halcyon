@@ -1,7 +1,7 @@
 import CoreGraphics
 import XCTest
 import AnalysisKit
-import CleanUpFeature
+@testable import CleanUpFeature
 import HalcyonStore
 import LibraryKit
 import LibraryKitTesting
@@ -439,6 +439,8 @@ final class AnalysisPipelineTests: XCTestCase {
         XCTAssertTrue(a.semantic.isEmpty)
         XCTAssertTrue(a.habits.isEmpty)
         XCTAssertEqual(a.suggestions.map(\.kind), b.suggestions.map(\.kind))
+        XCTAssertEqual(a.suggestions.map(\.startsTicked), b.suggestions.map(\.startsTicked))
+        XCTAssertEqual(a.suggestions.map(\.reason), b.suggestions.map(\.reason))
     }
 
     func test_pipeline_semanticCategoryFromEmbedding() async throws {
@@ -487,5 +489,54 @@ final class AnalysisPipelineTests: XCTestCase {
         let r = try await semanticPipeline(docLib(), cache: cache, vector: axis(0), semantic: classifier())
             .run(range: range, allowNetworkPreviews: true) { _ in }
         XCTAssertEqual(r.suggestions.first { $0.id == "a" }?.startsTicked, false)
+    }
+
+    /// screen = axis 0, normal = axis 1.
+    private func screenClassifier() -> SemanticClassifier {
+        SemanticClassifier(prompts: SemanticPrompts(embedderID: "fake-embedder@1", promptVersion: 1, temperature: 100, prompts: [
+            .init(category: "screen", text: "s", vector: axis(0)),
+            .init(category: "normal", text: "n", vector: axis(1)),
+        ]), embedderID: "fake-embedder@1")!
+    }
+
+    func test_habit_demotedItemOfHabitCategory_staysUnticked() async throws {
+        let cache = try AnalysisCache(path: ":memory:")
+        try await recordLabels(cache, count: 8)
+        let r = try await semanticPipeline(docLib(), cache: cache, vector: axis(0), semantic: screenClassifier())
+            .run(range: range, allowNetworkPreviews: true,
+                 preference: snapshot(pRemove: 0.01, qualified: true)) { _ in }
+        XCTAssertEqual(r.habits, [.screen])
+        let s = try XCTUnwrap(r.suggestions.first { $0.id == "a" })
+        XCTAssertEqual(s.kind, .clutter(.screen))
+        XCTAssertFalse(s.startsTicked)
+        XCTAssertEqual(s.reason, "Photo of a screen · you often keep photos like this")
+    }
+
+    func test_protectedKeeps_snapshotWins_labelsNotRead() async throws {
+        let called = Box(false)
+        let p = try await AnalysisPipeline.protectedKeeps(snapshot: ["x"]) { called.mutate { $0 = true }; return [:] }
+        XCTAssertEqual(p, ["x"])
+        XCTAssertFalse(called.get)
+    }
+
+    func test_protectedKeeps_fromLabels_keepsOnly() async throws {
+        let p = try await AnalysisPipeline.protectedKeeps(snapshot: nil) { ["k": false, "r": true] }
+        XCTAssertEqual(p, ["k"])
+    }
+
+    func test_protectedKeeps_readFailure_isNil_soHabitIsSkipped() async throws {
+        struct Boom: Error {}
+        let p = try await AnalysisPipeline.protectedKeeps(snapshot: nil) { throw Boom() }
+        XCTAssertNil(p)
+    }
+
+    func test_protectedKeeps_cancellation_isRethrown() async {
+        do {
+            _ = try await AnalysisPipeline.protectedKeeps(snapshot: nil) { throw CancellationError() }
+            XCTFail("expected CancellationError")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("\(error)")
+        }
     }
 }

@@ -16,6 +16,8 @@ public enum QualityThresholds {
     public static let semanticMaybe = 0.50
     public static let blackProbability = 0.80
     public static let blackMeanLuma = 0.15
+    /// The semantic black route also needs almost no bright pixels (no fireworks / stage lights) and no faces.
+    public static let blackMaxBrightFraction = 0.02
     public static let screenTick = 0.85
     public static let plainSurfaceTick = 0.85
     public static let plainSurfaceTickAesthetics = 0.0

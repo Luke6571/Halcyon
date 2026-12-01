@@ -75,7 +75,7 @@
 - **Filters (`ResultsFilter`, titles):**
   - all "All"
   - duplicates "Duplicates"
-  - screens "Screens & screenshots" (screenshot, screen)
+  - screens "Screens" (screenshot, screen)
   - documents "Documents" (receipt, document, note, ticketSign, utility)
   - savedImages "Saved images" (savedImage)
   - foodScenery "Food & scenery" (food, scenery)

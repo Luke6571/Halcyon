@@ -64,7 +64,8 @@ public struct SemanticClassifier: Sendable {
         self.vectors = vectors; self.categories = categories; self.temperature = prompts.temperature
     }
 
-    /// nil if the embedding isn't 512 long.
+    /// `embedding` must be L2-normalised (like the prompt vectors), so the dot product is a cosine similarity;
+    /// an unnormalised vector skews the softmax. nil if the embedding isn't 512 long.
     public func classify(_ embedding: [Float]) -> SemanticMatch? {
         guard embedding.count == Self.embeddingCount else { return nil }
         let logits: [Float] = vectors.map { v in
