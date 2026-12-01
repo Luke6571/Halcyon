@@ -38,12 +38,31 @@ public struct VideoSignals: Sendable, Hashable, Codable {
     /// A frame sample was requested but timed out or was unreadable; `frames` is then empty. Task 4: do not
     /// cache these as complete (retry later); the cache blob itself is agnostic.
     public var sampleIncomplete: Bool
+    /// The low-quality copy was fetched but has no readable video (no track, zero duration). Unlike a timeout,
+    /// retrying cannot help, so such signals are cached as poster-only.
+    public var sampleUnreadable: Bool
 
     public init(duration: TimeInterval, posterDHash: UInt64, posterPrint: FeaturePrint, frames: [VideoFrameSignals],
-                sampleIncomplete: Bool = false) {
+                sampleIncomplete: Bool = false, sampleUnreadable: Bool = false) {
+        self.sampleUnreadable = sampleUnreadable
         self.sampleIncomplete = sampleIncomplete
         self.duration = duration; self.posterDHash = posterDHash
         self.posterPrint = posterPrint; self.frames = frames
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case duration, posterDHash, posterPrint, frames, sampleIncomplete, sampleUnreadable
+    }
+
+    /// Blobs cached before `sampleUnreadable` existed decode with it false.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        duration = try c.decode(TimeInterval.self, forKey: .duration)
+        posterDHash = try c.decode(UInt64.self, forKey: .posterDHash)
+        posterPrint = try c.decode(FeaturePrint.self, forKey: .posterPrint)
+        frames = try c.decode([VideoFrameSignals].self, forKey: .frames)
+        sampleIncomplete = try c.decode(Bool.self, forKey: .sampleIncomplete)
+        sampleUnreadable = try c.decodeIfPresent(Bool.self, forKey: .sampleUnreadable) ?? false
     }
 
     public var sampled: Bool { !frames.isEmpty }

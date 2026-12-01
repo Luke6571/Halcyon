@@ -1,0 +1,212 @@
+@preconcurrency import AVFoundation
+import CoreGraphics
+import XCTest
+import AnalysisKit
+import HalcyonStore
+import LibraryKit
+import LibraryKitTesting
+import Recommender
+import TestSupport
+@testable import VideoKit
+
+/// Wraps a library; `lowQualityVideo` suspends until the task is cancelled (never returns an asset).
+private actor StallingLibrary: PhotoLibrary {
+    let base: FakePhotoLibrary
+    private(set) var started = 0
+    init(base: FakePhotoLibrary) { self.base = base }
+    nonisolated func authorizationStatus() -> AuthStatus { .authorized }
+    func requestAuthorization() async -> AuthStatus { .authorized }
+    func assets(in range: DateRange, mediaTypes: Set<MediaType>) async throws -> [AssetInfo] {
+        try await base.assets(in: range, mediaTypes: mediaTypes)
+    }
+    func assets(withIDs ids: [String]) async throws -> [AssetInfo] { try await base.assets(withIDs: ids) }
+    func thumbnail(for id: String, maxPixel: Int, allowNetwork: Bool) async throws -> CGImage? {
+        try await base.thumbnail(for: id, maxPixel: maxPixel, allowNetwork: allowNetwork)
+    }
+    func originalSHA256(for id: String) async throws -> Data { try await base.originalSHA256(for: id) }
+    func lowQualityVideo(for id: String, allowNetwork: Bool, timeout: TimeInterval) async throws -> sending AVAsset? {
+        started += 1
+        while true {
+            try await Task.sleep(for: .seconds(60))
+        }
+    }
+    func playerItem(for id: String) async throws -> sending AVPlayerItem { throw LibraryError.unavailable(id: id) }
+    func delete(ids: [String]) async throws -> Set<String> { [] }
+}
+
+final class VideoPipelineTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+    private var range: DateRange { DateRange(start: t0.addingTimeInterval(-100_000), end: t0.addingTimeInterval(100_000)) }
+
+    private func info(_ id: String, at offset: TimeInterval, duration: TimeInterval, size: Int64? = 1000) -> AssetInfo {
+        AssetInfo(id: id, creationDate: t0.addingTimeInterval(offset), modificationDate: nil, mediaType: .video,
+                  pixelWidth: 64, pixelHeight: 64, fileSize: size, isFavorite: false, isScreenshot: false,
+                  isInUserAlbum: false, hasAdjustments: false, duration: duration)
+    }
+
+    private func clip(_ gray: Double, seconds: Double) async throws -> URL {
+        let url = try await VideoFixtures.clip(of: Array(repeating: FixtureImages.solid(gray: gray, size: 64), count: 16),
+                                               seconds: seconds)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
+    }
+
+    private func pipeline(_ library: any PhotoLibrary, cache: AnalysisCache? = nil, timeout: TimeInterval = 60) throws -> VideoPipeline {
+        VideoPipeline(library: library, cache: try cache ?? AnalysisCache(path: ":memory:"), worker: VisionWorker(),
+                      semantic: nil, sampleTimeout: timeout)
+    }
+
+    func test_onlyCandidatesSampled() async throws {
+        let a = info("a", at: 0, duration: 10)
+        let url = try await clip(0.5, seconds: 10)
+        let lib = FakePhotoLibrary(assets: [a], thumbnails: ["a": FixtureImages.checkerboard()], videos: ["a": url])
+        let r = try await pipeline(lib).run(range: range, allowNetwork: true, onProgress: { _ in })
+        let reqs = await lib.videoRequests
+        XCTAssertTrue(reqs.isEmpty)
+        XCTAssertEqual(r.analyzedCount, 1)
+        XCTAssertEqual(r.notCheckedInside, 0)
+        XCTAssertEqual(r.signals["a"]?.sampled, false)
+    }
+
+    func test_neighbourWithin600s_isSampled() async throws {
+        let a = info("a", at: 0, duration: 10), b = info("b", at: 599, duration: 10), c = info("c", at: 5000, duration: 10)
+        let url = try await clip(0.5, seconds: 10)
+        let img = FixtureImages.checkerboard()
+        let lib = FakePhotoLibrary(assets: [a, b, c], thumbnails: ["a": img, "b": img, "c": img],
+                                   videos: ["a": url, "b": url, "c": url])
+        _ = try await pipeline(lib).run(range: range, allowNetwork: true, onProgress: { _ in })
+        let reqs = await lib.videoRequests
+        XCTAssertEqual(Set(reqs.keys), ["a", "b"])
+    }
+
+    func test_offline_noTicks_duplicateMaybe() async throws {
+        let a = info("a", at: 0, duration: 10), b = info("b", at: 0.5, duration: 10)
+        let url = try await clip(0.5, seconds: 10)
+        let img = FixtureImages.checkerboard()
+        let lib = FakePhotoLibrary(assets: [a, b], thumbnails: ["a": img, "b": img],
+                                   videos: ["a": url, "b": url], iCloudOnlyVideos: ["a", "b"])
+        let r = try await pipeline(lib).run(range: range, allowNetwork: false, onProgress: { _ in })
+        XCTAssertEqual(r.notCheckedInside, 2)
+        XCTAssertEqual(r.analyzedCount, 2)
+        XCTAssertFalse(r.suggestions.isEmpty)
+        XCTAssertTrue(r.suggestions.allSatisfy { !$0.startsTicked })
+        XCTAssertTrue(r.suggestions.contains { $0.reason.contains("not checked inside") })
+    }
+
+    func test_offline_notCached_retriedNextRun() async throws {
+        let a = info("a", at: 0, duration: 2)
+        let url = try await clip(0.02, seconds: 2)
+        let lib = FakePhotoLibrary(assets: [a], thumbnails: ["a": FixtureImages.solid(gray: 0.02, size: 64)],
+                                   videos: ["a": url], iCloudOnlyVideos: ["a"])
+        let p = try pipeline(lib)
+        let r1 = try await p.run(range: range, allowNetwork: false, onProgress: { _ in })
+        XCTAssertEqual(r1.notCheckedInside, 1)
+        let r2 = try await p.run(range: range, allowNetwork: false, onProgress: { _ in })
+        XCTAssertEqual(r2.notCheckedInside, 1)
+        let n = await lib.videoRequests["a"]
+        XCTAssertEqual(n, 2)
+    }
+
+    func test_cachedSecondRun_noRequests() async throws {
+        let a = info("a", at: 0, duration: 2), b = info("b", at: 400, duration: 30)
+        let url = try await clip(0.02, seconds: 2)
+        let img = FixtureImages.solid(gray: 0.02, size: 64)
+        let lib = FakePhotoLibrary(assets: [a, b], thumbnails: ["a": img, "b": img], videos: ["a": url, "b": url])
+        let p = try pipeline(lib)
+        let r1 = try await p.run(range: range, allowNetwork: true, onProgress: { _ in })
+        XCTAssertEqual(r1.signals["a"]?.sampled, true)
+        let first = await lib.videoRequests, thumbs = await lib.thumbnailRequests
+        let r2 = try await p.run(range: range, allowNetwork: true, onProgress: { _ in })
+        let again = await lib.videoRequests, thumbs2 = await lib.thumbnailRequests
+        XCTAssertEqual(first, again)
+        XCTAssertEqual(thumbs, thumbs2)
+        XCTAssertEqual(r2.signals["a"], r1.signals["a"])
+        XCTAssertEqual(r2.suggestions.map(\.id), r1.suggestions.map(\.id))
+    }
+
+    func test_unreadableCopy_cachedPosterOnly_notRetried() async throws {
+        let a = info("a", at: 0, duration: 2)
+        let bad = FileManager.default.temporaryDirectory.appendingPathComponent("nope-\(UUID().uuidString).mp4")
+        let lib = FakePhotoLibrary(assets: [a], thumbnails: ["a": FixtureImages.checkerboard()], videos: ["a": bad])
+        let p = try pipeline(lib)
+        let r1 = try await p.run(range: range, allowNetwork: true, onProgress: { _ in })
+        XCTAssertEqual(r1.notCheckedInside, 0)
+        XCTAssertEqual(r1.signals["a"]?.sampled, false)
+        let r2 = try await p.run(range: range, allowNetwork: true, onProgress: { _ in })
+        XCTAssertEqual(r2.notCheckedInside, 0)
+        let n = await lib.videoRequests["a"]
+        XCTAssertEqual(n, 1)
+    }
+
+    func test_timedOutSample_notCached_countedNotChecked() async throws {
+        let a = info("a", at: 0, duration: 2)
+        let url = try await clip(0.02, seconds: 2)
+        let lib = FakePhotoLibrary(assets: [a], thumbnails: ["a": FixtureImages.solid(gray: 0.02, size: 64)], videos: ["a": url])
+        let p = try pipeline(lib, timeout: 0.0001)
+        let r1 = try await p.run(range: range, allowNetwork: true, onProgress: { _ in })
+        XCTAssertEqual(r1.notCheckedInside, 1)
+        XCTAssertEqual(r1.signals["a"]?.sampled, false)
+        _ = try await p.run(range: range, allowNetwork: true, onProgress: { _ in })
+        let n = await lib.videoRequests["a"]
+        XCTAssertEqual(n, 2)
+    }
+
+    func test_cancel_returnsPromptly() async throws {
+        let a = info("a", at: 0, duration: 2), b = info("b", at: 1, duration: 2)
+        let img = FixtureImages.checkerboard()
+        let base = FakePhotoLibrary(assets: [a, b], thumbnails: ["a": img, "b": img])
+        let lib = StallingLibrary(base: base)
+        let p = try pipeline(lib)
+        let range = self.range
+        let task = Task { try await p.run(range: range, allowNetwork: true, onProgress: { _ in }) }
+        for _ in 0..<200 {
+            if await lib.started >= 1 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let started = await lib.started
+        XCTAssertGreaterThanOrEqual(started, 1)
+        let t = Date()
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("expected cancellation")
+        } catch is CancellationError {}
+        XCTAssertLessThan(Date().timeIntervalSince(t), 2)
+        // A following run is not blocked by the cancelled one.
+        let again = Task { try await p.run(range: range, allowNetwork: true, onProgress: { _ in }) }
+        try await Task.sleep(for: .milliseconds(200))
+        again.cancel()
+        _ = try? await again.value
+    }
+
+    func test_largest_sortedNilLast() async throws {
+        let assets = [info("s", at: 0, duration: 10, size: 5), info("n", at: 1000, duration: 10, size: nil),
+                      info("b", at: 2000, duration: 10, size: 50), info("m", at: 3000, duration: 10, size: 20)]
+        let img = FixtureImages.checkerboard()
+        let lib = FakePhotoLibrary(assets: assets, thumbnails: Dictionary(uniqueKeysWithValues: assets.map { ($0.id, img) }))
+        let r = try await pipeline(lib).run(range: range, allowNetwork: true, onProgress: { _ in })
+        XCTAssertEqual(r.largest.map(\.id), ["b", "m", "s", "n"])
+    }
+
+    func test_accidentalFixture_endToEnd() async throws {
+        let a = info("a", at: 0, duration: 2)
+        let url = try await clip(0.02, seconds: 2)
+        let lib = FakePhotoLibrary(assets: [a], thumbnails: ["a": FixtureImages.solid(gray: 0.02, size: 64)], videos: ["a": url])
+        var phases: [VideoProgress.Phase] = []
+        let box = PhaseBox()
+        let r = try await pipeline(lib).run(range: range, allowNetwork: true, onProgress: { box.add($0.phase) })
+        phases = box.values
+        let s = try XCTUnwrap(r.suggestions.first { $0.id == "a" })
+        XCTAssertTrue(s.startsTicked)
+        XCTAssertEqual(s.kind, .video(.accidental))
+        XCTAssertTrue(phases.contains(.poster) && phases.contains(.sampling) && phases.contains(.grouping))
+        XCTAssertEqual(r.notCheckedInside, 0)
+    }
+}
+
+private final class PhaseBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [VideoProgress.Phase] = []
+    func add(_ p: VideoProgress.Phase) { lock.lock(); items.append(p); lock.unlock() }
+    var values: [VideoProgress.Phase] { lock.lock(); defer { lock.unlock() }; return items }
+}

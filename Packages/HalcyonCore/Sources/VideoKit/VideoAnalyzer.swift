@@ -25,11 +25,12 @@ public struct VideoAnalyzer: Sendable {
                         timeout: TimeInterval = 60) async throws -> VideoSignals {
         let p = try await worker.analyse(poster)
         var frames: [VideoFrameSignals] = []
-        var incomplete = false
+        var incomplete = false, unreadable = false
         if sample, let asset {
             let sampled = try await sampler.sample(asset, count: Self.frameCount(forDuration: duration),
                                                   maxPixel: Self.frameMaxPixel, timeout: timeout)
             incomplete = !sampled.complete
+            unreadable = sampled.unreadable
             let images = sampled.complete ? sampled.frames : []
             frames = try await withThrowingTaskGroup(of: (Int, VideoFrameSignals).self) { group in
                 for (i, image) in images.enumerated() {
@@ -40,7 +41,8 @@ public struct VideoAnalyzer: Sendable {
                 return out.sorted { $0.0 < $1.0 }.map(\.1)
             }
         }
-        return VideoSignals(duration: duration, posterDHash: p.dHash, posterPrint: p.featurePrint, frames: frames, sampleIncomplete: incomplete)
+        return VideoSignals(duration: duration, posterDHash: p.dHash, posterPrint: p.featurePrint, frames: frames, sampleIncomplete: incomplete,
+                            sampleUnreadable: unreadable)
     }
 
     private func frameSignals(_ image: CGImage) async throws -> VideoFrameSignals {

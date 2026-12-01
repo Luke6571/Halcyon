@@ -107,6 +107,35 @@ final class VideoAnalyzerTests: XCTestCase {
         XCTAssertFalse(ok.sampleIncomplete)
     }
 
+    func test_unreadable_vs_timedOut_distinguished() async throws {
+        let missing = AVURLAsset(url: FileManager.default.temporaryDirectory.appendingPathComponent("nope-\(UUID().uuidString).mp4"))
+        let gone = try await FrameSampler().sample(missing, count: 8, maxPixel: 512)
+        XCTAssertTrue(gone.unreadable)
+        XCTAssertFalse(gone.complete)
+        let (asset, _) = try await clip(Array(repeating: FixtureImages.checkerboard(), count: 8), seconds: 4)
+        let slow = try await FrameSampler().sample(asset, count: 8, maxPixel: 512, timeout: 0.0001)
+        XCTAssertFalse(slow.unreadable)
+        let analyzer = VideoAnalyzer(worker: VisionWorker(), semantic: nil)
+        let s = try await analyzer.analyse(poster: FixtureImages.checkerboard(), asset: missing, duration: 4, sample: true)
+        XCTAssertTrue(s.sampleUnreadable)
+        XCTAssertFalse(s.sampled)
+        let t = try await analyzer.analyse(poster: FixtureImages.checkerboard(), asset: asset, duration: 4,
+                                           sample: true, timeout: 0.0001)
+        XCTAssertFalse(t.sampleUnreadable)
+        XCTAssertTrue(t.sampleIncomplete)
+    }
+
+    func test_signals_decodeWithoutUnreadableKey() throws {
+        let s = VideoSignals(duration: 1, posterDHash: 1, posterPrint: FeaturePrint(data: Data(), elementCount: 0), frames: [],
+                             sampleUnreadable: true)
+        let data = try JSONEncoder().encode(s)
+        XCTAssertEqual(try JSONDecoder().decode(VideoSignals.self, from: data), s)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        json.removeValue(forKey: "sampleUnreadable")
+        let old = try JSONDecoder().decode(VideoSignals.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertFalse(old.sampleUnreadable)
+    }
+
     func test_sequenceDistance_differentLengths_isSymmetric() async throws {
         let a = FixtureImages.checkerboard(), b = FixtureImages.noisePattern(seed: 3)
         let short = try await signals(of: [a, a, a, a], seconds: 2)

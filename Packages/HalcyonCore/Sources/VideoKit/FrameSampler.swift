@@ -10,6 +10,9 @@ public struct FrameSample: Sendable {
     public var frames: [CGImage]
     /// True only when all `count` frames were extracted before the timeout.
     public var complete: Bool
+    /// The asset itself cannot be read (load failed, no video track, zero duration, or every frame failed),
+    /// as opposed to a timeout or cancellation. Retrying would not help.
+    public var unreadable: Bool = false
 }
 
 public final class FrameSampler: Sendable {
@@ -43,7 +46,7 @@ public final class FrameSampler: Sendable {
                 // Property loading is async (and bounded by the job's timeout); generation then starts on the queue.
                 Task { [queue] in
                     let loaded = try? await box.asset.load(.duration, .tracks)
-                    guard let loaded, !job.isFinished else { job.finish(); return }
+                    guard let loaded, !job.isFinished else { job.finish(unreadable: loaded == nil); return }
                     let duration = loaded.0.seconds
                     let hasVideo = loaded.1.contains { $0.mediaType == .video }
                     queue.addOperation {
@@ -55,7 +58,7 @@ public final class FrameSampler: Sendable {
             job.finish()
         }
         try Task.checkCancellation()
-        return FrameSample(frames: frames, complete: frames.count == count)
+        return FrameSample(frames: frames, complete: frames.count == count, unreadable: job.unreadable)
     }
 
     private final class Box: @unchecked Sendable {
@@ -65,7 +68,7 @@ public final class FrameSampler: Sendable {
 
     /// Runs on the sampler queue; the generator's callbacks then arrive on AVFoundation's own queues.
     private static func start(_ asset: AVAsset, duration: Double, count: Int, maxPixel: Int, job: Job) {
-        guard !job.isFinished, duration.isFinite, duration > 0 else { job.finish(); return }
+        guard !job.isFinished, duration.isFinite, duration > 0 else { job.finish(unreadable: true); return }
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: maxPixel, height: maxPixel)
@@ -92,9 +95,12 @@ public final class FrameSampler: Sendable {
         private var received = 0
         private var continuation: CheckedContinuation<[CGImage], Never>?
         private var done = false
+        private var markedUnreadable = false
         private var cancelAction: (@Sendable () -> Void)?
 
         init(count: Int) { self.count = count }
+
+        var unreadable: Bool { lock.lock(); defer { lock.unlock() }; return markedUnreadable }
 
         var isFinished: Bool { lock.lock(); defer { lock.unlock() }; return done }
 
@@ -117,14 +123,16 @@ public final class FrameSampler: Sendable {
             if let image, let index { frames[index] = image }
             received += 1
             let complete = received >= count
+            let none = frames.isEmpty
             lock.unlock()
-            if complete { finish() }
+            if complete { finish(unreadable: none) }
         }
 
-        func finish() {
+        func finish(unreadable: Bool = false) {
             lock.lock()
             guard !done else { lock.unlock(); return }
             done = true
+            markedUnreadable = unreadable
             let c = continuation, cancel = cancelAction
             continuation = nil; cancelAction = nil
             let result = frames.sorted { $0.key < $1.key }.map(\.value)
