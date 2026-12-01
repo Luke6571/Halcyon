@@ -121,22 +121,17 @@ struct CleanUpView: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 header
-                Picker("Results", selection: $model.tab) {
-                    Text("To Delete (\(model.toDeleteItems.count))").tag(ResultsTab.toDelete)
-                    Text("Maybe (\(model.maybeItems.count))").tag(ResultsTab.maybe)
-                    Text("Kept (\(model.keptItems.count))").tag(ResultsTab.kept)
+                SegmentBar(segments: [
+                    .init(value: ResultsTab.toDelete, title: "To Delete", count: model.toDeleteItems.count),
+                    .init(value: ResultsTab.maybe, title: "Maybe", count: model.maybeItems.count),
+                    .init(value: ResultsTab.kept, title: "Kept", count: model.keptItems.count),
+                ], selection: $model.tab, segmentWidth: 130)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    SegmentBar(segments: ResultsFilter.allCases.map {
+                        .init(value: $0, title: Self.title($0), count: model.count(model.tab, $0))
+                    }, selection: $model.filter, segmentWidth: 124)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 400)
-                Picker("Filter", selection: $model.filter) {
-                    ForEach(ResultsFilter.allCases, id: \.self) { f in
-                        Text("\(Self.title(f)) \(model.count(model.tab, f))").tag(f)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 640)
+                .scrollBounceBehavior(.basedOnSize)
                 tabActions
             }
             .frame(maxWidth: .infinity, alignment: .leading)
