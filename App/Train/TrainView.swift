@@ -56,14 +56,20 @@ struct TrainView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
             Spacer()
-            if model.markedCount > 0 {
-                Label("\(model.markedCount) marked", systemImage: "trash")
+            Button { reviewing = true } label: {
+                Label(model.markedCount == 0 ? "Nothing marked" : "\(model.markedCount) marked for removal",
+                      systemImage: "trash")
                     .font(.callout.weight(.medium))
-                    .padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(.red.opacity(0.15), in: Capsule())
-                    .foregroundStyle(.red)
+                    .padding(.horizontal, 12).padding(.vertical, 5)
+                    .background(model.markedCount == 0 ? Color.primary.opacity(0.06) : Color.red.opacity(0.15),
+                                in: Capsule())
+                    .foregroundStyle(model.markedCount == 0 ? Color.secondary : Color.red)
             }
-            Button("Delete marked…") { reviewing = true }
+            .buttonStyle(.plain)
+            .help("View marked photos, release them or delete them")
+            .disabled(model.markedCount == 0 || model.state == .deleting)
+            Button("Review marked…") { reviewing = true }
+                .keyboardShortcut("r", modifiers: .command)
                 .disabled(model.markedCount == 0 || model.state == .deleting)
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
