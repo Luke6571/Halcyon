@@ -81,7 +81,7 @@ public final class CleanUpModel {
     private var semanticByID: [String: SemanticMatch] = [:]
     private var qualityByID: [String: QualitySignals] = [:]
     /// In-memory copy of the store's kept list (id -> modification date when kept).
-    private var keptMap: [String: Date?] = [:]
+    private var keptMap: [String: TimeInterval?] = [:]
     /// Ids that started ticked and were then toggled off by the user (the only keep labels we record).
     private var userRemoved: Set<String> = []
     /// Ids the user queued together with "Delete both": the only case where a photo and its kept copy may go in one batch.
@@ -189,13 +189,13 @@ public final class CleanUpModel {
 
     private func isKept(_ s: Suggestion) -> Bool {
         guard let stored = keptMap[s.id] else { return false }
-        return stored == s.asset.modificationDate
+        return stored == s.asset.modificationDate?.timeIntervalSince1970
     }
 
     private func markKept(_ items: [Suggestion]) -> Bool {
         do {
             try cache.markKept(items.map { (assetID: $0.id, modificationDate: $0.asset.modificationDate) })
-            for s in items { keptMap[s.id] = .some(s.asset.modificationDate) }
+            for s in items { keptMap[s.id] = .some(s.asset.modificationDate?.timeIntervalSince1970) }
             refreshKeptTotal()
             return true
         } catch {

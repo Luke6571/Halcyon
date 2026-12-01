@@ -109,7 +109,7 @@ final class AnalysisCacheTests: XCTestCase {
         let kept = try cache.keptModificationDates()
         XCTAssertEqual(try cache.keptCount(), 2)
         XCTAssertEqual(kept.count, 2)
-        XCTAssertEqual(kept["a"], .some(Date(timeIntervalSince1970: 5)))
+        XCTAssertEqual(kept["a"], .some(5))
         XCTAssertEqual(kept["b"], .some(nil))
         XCTAssertNil(kept["c"])
     }
@@ -119,7 +119,7 @@ final class AnalysisCacheTests: XCTestCase {
         try cache.markKept([("a", Date(timeIntervalSince1970: 5))])
         try cache.markKept([("a", Date(timeIntervalSince1970: 9))])
         XCTAssertEqual(try cache.keptCount(), 1)
-        XCTAssertEqual(try cache.keptModificationDates()["a"], .some(Date(timeIntervalSince1970: 9)))
+        XCTAssertEqual(try cache.keptModificationDates()["a"], .some(9))
     }
 
     func test_unmarkKept() throws {

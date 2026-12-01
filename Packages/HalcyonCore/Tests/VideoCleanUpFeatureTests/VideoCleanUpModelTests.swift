@@ -62,6 +62,23 @@ final class VideoCleanUpModelTests: XCTestCase {
         return Fixture(model: m, lib: lib, cache: cache, assets: assets)
     }
 
+    func test_keptVideo_withSubSecondModificationDate_staysKeptOnReanalysis() throws {
+        let mod = Date(timeIntervalSinceReferenceDate: 722_000_000.1)
+        XCTAssertNotEqual(Date(timeIntervalSince1970: mod.timeIntervalSince1970), mod)
+        let f = try makeModel()
+        let acc = AssetInfo(id: "acc2", creationDate: t0.addingTimeInterval(800), modificationDate: mod, mediaType: .video,
+                            pixelWidth: 1920, pixelHeight: 1080, fileSize: 100, isFavorite: false, isScreenshot: false,
+                            isInUserAlbum: false, hasAdjustments: false, duration: 1)
+        let result = VideoAnalysisResult(
+            suggestions: [sug(acc, keeper: nil, kind: .accidental)], keepers: [:], largest: [acc],
+            signals: [:], notCheckedInsideIDs: [], analyzedCount: 1, stoppedFetchingEarly: false)
+        f.model.applyForTesting(result)
+        XCTAssertTrue(f.model.move("acc2", to: .kept))
+        f.model.applyForTesting(result)
+        XCTAssertEqual(f.model.keptItems.map(\.id), ["acc2"])
+        XCTAssertTrue(f.model.toDeleteItems.isEmpty)
+    }
+
     func test_apply_ticksStartsTicked_andExposesResult() throws {
         let f = try makeModel()
         let m = f.model

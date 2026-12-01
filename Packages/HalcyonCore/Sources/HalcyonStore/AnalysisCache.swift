@@ -191,12 +191,15 @@ public final class AnalysisCache: Sendable {
         }
     }
 
-    public func keptModificationDates() throws -> [String: Date?] {
+    /// Kept modification dates exactly as stored: seconds since 1970. Compare them with
+    /// `date?.timeIntervalSince1970`, never by turning them back into a Date: that round trip is
+    /// not exact for sub-second dates, so a kept photo would stop matching.
+    public func keptModificationDates() throws -> [String: TimeInterval?] {
         try dbQueue.read { db in
-            var result: [String: Date?] = [:]
+            var result: [String: TimeInterval?] = [:]
             for row in try Row.fetchAll(db, sql: "SELECT assetID, modificationDate FROM kept") {
                 let mod: Double? = row["modificationDate"]
-                result.updateValue(mod.map(Date.init(timeIntervalSince1970:)), forKey: row["assetID"])
+                result.updateValue(mod, forKey: row["assetID"])
             }
             return result
         }

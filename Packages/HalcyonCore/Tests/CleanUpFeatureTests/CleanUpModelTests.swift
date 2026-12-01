@@ -478,6 +478,25 @@ final class CleanUpModelTests: XCTestCase {
         XCTAssertEqual(Set(m.keptItems.map(\.id)), ["b1", "b2"])
     }
 
+    func test_keptPhoto_withSubSecondModificationDate_staysKeptOnReanalysis() async throws {
+        // Real PhotoKit dates have fractions of a second; this one changes if saved as seconds since 1970 and read back as a Date.
+        let mod = Date(timeIntervalSinceReferenceDate: 722_000_000.1)
+        XCTAssertNotEqual(Date(timeIntervalSince1970: mod.timeIntervalSince1970), mod)
+        let (m, lib, _) = try makeModel()
+        for (id, offset, size) in [("b1", 1.0, Int64(800)), ("b2", 1001.0, Int64(1500))] {
+            await lib.replace(AssetInfo(id: id, creationDate: t0.addingTimeInterval(offset), modificationDate: mod,
+                                        mediaType: .image, pixelWidth: 512, pixelHeight: 512, fileSize: size,
+                                        isFavorite: false, isScreenshot: false, isInUserAlbum: false, hasAdjustments: false))
+        }
+        await m.analyse()
+        XCTAssertEqual(Set(m.toDeleteItems.map(\.id)), ["b1", "b2"])
+        m.keepAll(.toDelete)
+        await m.analyse()
+        XCTAssertTrue(m.toDeleteItems.isEmpty)
+        XCTAssertTrue(m.maybeItems.isEmpty)
+        XCTAssertEqual(Set(m.keptItems.map(\.id)), ["b1", "b2"])
+    }
+
     func test_keptButEdited_reappears() async throws {
         let (m, lib, _) = try makeModel()
         await m.analyse()

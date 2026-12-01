@@ -67,7 +67,7 @@ public final class VideoCleanUpModel {
 
     private var keepers: [String: AssetInfo] = [:]
     private var signalsByID: [String: VideoSignals] = [:]
-    private var keptMap: [String: Date?] = [:]
+    private var keptMap: [String: TimeInterval?] = [:]
     private var userRemoved: Set<String> = []
     private var pairedForDeletion: Set<String> = []
     private var task: Task<Void, Never>?
@@ -145,13 +145,13 @@ public final class VideoCleanUpModel {
 
     private func isKept(_ s: Suggestion) -> Bool {
         guard let stored = keptMap[s.id] else { return false }
-        return stored == s.asset.modificationDate
+        return stored == s.asset.modificationDate?.timeIntervalSince1970
     }
 
     private func markKept(_ items: [Suggestion]) -> Bool {
         do {
             try cache.markKept(items.map { (assetID: $0.id, modificationDate: $0.asset.modificationDate) })
-            for s in items { keptMap[s.id] = .some(s.asset.modificationDate) }
+            for s in items { keptMap[s.id] = .some(s.asset.modificationDate?.timeIntervalSince1970) }
             refreshKeptTotal()
             return true
         } catch {
