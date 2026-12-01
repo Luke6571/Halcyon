@@ -52,9 +52,15 @@ struct CleanUpView: View {
     }
 
     @ToolbarContentBuilder private var toolbarContent: some ToolbarContent {
-        ToolbarItemGroup {
-            DatePicker("From", selection: startBinding, displayedComponents: .date)
-            DatePicker("To", selection: endBinding, displayedComponents: .date)
+        ToolbarItem {
+            HStack(spacing: 14) {
+                dateField("From", selection: startBinding)
+                Image(systemName: "arrow.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                dateField("To", selection: endBinding)
+            }
+            .padding(.horizontal, 10)
         }
         ToolbarItem {
             Menu {
@@ -72,6 +78,19 @@ struct CleanUpView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(model.state == .deleting)
             }
+        }
+    }
+
+    private func dateField(_ title: String, selection: Binding<Date>) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            DatePicker(title, selection: selection, displayedComponents: .date)
+                .labelsHidden()
+                .datePickerStyle(.stepperField)
+                .controlSize(.large)
+                .frame(minWidth: 120)
         }
     }
 
