@@ -66,11 +66,21 @@ struct TrainView: View {
                     .foregroundStyle(model.markedCount == 0 ? Color.secondary : Color.red)
             }
             .buttonStyle(.plain)
-            .help("View marked photos, release them or delete them")
+            .help("View marked photos and release the ones you want to keep (⌘R)")
+            .keyboardShortcut("r", modifiers: .command)
             .disabled(model.markedCount == 0 || model.state == .deleting)
-            Button("Review marked…") { reviewing = true }
-                .keyboardShortcut("r", modifiers: .command)
-                .disabled(model.markedCount == 0 || model.state == .deleting)
+            Button(role: .destructive) {
+                Task {
+                    // Album photos are never deleted in one go; they wait in the review list.
+                    let ids = await model.markedItems().filter { !$0.isInUserAlbum }.map(\.id)
+                    guard !ids.isEmpty else { reviewing = true; return }
+                    await model.deleteMarked(ids)
+                }
+            } label: { Text("Delete marked…") }
+            .buttonStyle(.borderedProminent)
+            .tint(.red)
+            .help("Delete every marked photo that isn't in an album. macOS asks you to confirm first.")
+            .disabled(model.markedCount == 0 || model.state == .deleting)
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
     }
