@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Builds Resources/semantic-prompts.json: tokenizes scripts/semantic/prompts.json,
+# embeds each prompt with the MobileCLIP-S2 text model, validates, and writes the result.
+# Run scripts/fetch-models.sh first. Fails non-zero if the output is invalid.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+S="$ROOT/scripts/semantic"
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+
+python3 -I "$S/tokenize.py" --vocab "$ROOT/Models/bpe_simple_vocab_16e6.txt.gz" \
+  --prompts "$S/prompts.json" --out "$TMP/tokens.json"
+swiftc -O -o "$TMP/embed" "$S/embed.swift"
+"$TMP/embed" "$ROOT/Models/MobileCLIP-S2-Text.mlpackage" "$TMP/tokens.json" "$TMP/vectors.json"
+
+mkdir -p "$ROOT/Resources"
+python3 -I - "$S/prompts.json" "$TMP/vectors.json" "$ROOT/Resources/semantic-prompts.json" <<'PY'
+import json, math, sys
+prompts = json.load(open(sys.argv[1])); vecs = json.load(open(sys.argv[2]))
+SUGGESTION = ["screen","receipt","document","note","ticketSign","savedImage","food","plainSurface","scenery"]
+errs = []
+items = []
+for cat, texts in prompts.items():
+    for t in texts:
+        v = [round(float(x), 6) for x in vecs[t]]
+        if len(v) != 512: errs.append(f"{t!r}: {len(v)} values")
+        n = math.sqrt(sum(x*x for x in v))
+        if abs(n-1) > 1e-3: errs.append(f"{t!r}: norm {n}")
+        items.append({"category": cat, "text": t, "vector": v})
+cnt = {c: len(prompts.get(c, [])) for c in SUGGESTION + ["black", "normal"]}
+for c in SUGGESTION:
+    if not 3 <= cnt[c] <= 8: errs.append(f"{c}: {cnt[c]} prompts (need 3-8)")
+if cnt["black"] < 3: errs.append("black: need >= 3")
+if cnt["normal"] < 20: errs.append("normal: need >= 20")
+extra = set(prompts) - set(cnt)
+if extra: errs.append(f"unknown categories {extra}")
+if errs:
+    print("\n".join("error: " + e for e in errs), file=sys.stderr); sys.exit(1)
+doc = {"embedderID": "mobileclip-s2-image@3e0a7bf", "promptVersion": 1, "temperature": 100, "prompts": items}
+json.dump(doc, open(sys.argv[3], "w"), separators=(",", ":"))
+print(f"wrote {sys.argv[3]}: {len(items)} prompts; counts {cnt}")
+PY

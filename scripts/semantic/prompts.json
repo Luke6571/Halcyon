@@ -1,0 +1,116 @@
+{
+  "screen": [
+    "a photo of an iPad screen",
+    "a photo of a computer monitor",
+    "a blurry photo of a computer monitor",
+    "a photo of a TV screen",
+    "a photo of a laptop screen showing a webpage",
+    "a photo of a phone screen",
+    "a picture taken of a monitor displaying text and windows"
+  ],
+  "receipt": [
+    "a receipt from a shop",
+    "a photo of a printed till receipt",
+    "a crumpled receipt on a table",
+    "a photo of an itemised bill with prices",
+    "a photo of a restaurant receipt"
+  ],
+  "document": [
+    "a photo of a paper document",
+    "a photo of a printed page of text",
+    "a photo of a form with fields to fill in",
+    "a photo of a letter on a desk",
+    "a scan of a document page",
+    "a photo of a contract with a signature line"
+  ],
+  "note": [
+    "a photo of a whiteboard with writing",
+    "a photo of a handwritten note",
+    "a photo of a notebook page with handwriting",
+    "a photo of a blackboard with chalk writing",
+    "a photo of a sticky note with a reminder",
+    "a photo of a diagram sketched on a whiteboard"
+  ],
+  "ticketSign": [
+    "a photo of a parking sign",
+    "a photo of a parking ticket",
+    "a photo of a street sign",
+    "a photo of a label on a package",
+    "a photo of a train ticket",
+    "a photo of a price tag",
+    "a photo of a notice sign on a wall"
+  ],
+  "savedImage": [
+    "a downloaded wallpaper image",
+    "a meme with text over a picture",
+    "a digital graphic design",
+    "an illustration or cartoon image",
+    "a screenshot-style saved image from the internet",
+    "a quote written on a colourful background",
+    "a logo or poster graphic"
+  ],
+  "food": [
+    "a photo of food on a plate",
+    "a photo of a meal at a restaurant",
+    "a photo of a pizza",
+    "a photo of a cup of coffee",
+    "a photo of a dessert",
+    "a photo of a bowl of food on a table"
+  ],
+  "plainSurface": [
+    "a photo of a wall",
+    "a photo of a plain white wall",
+    "a photo of a floor",
+    "a photo of a ceiling",
+    "a photo of a carpet",
+    "a photo of an empty sky",
+    "a photo of an empty table",
+    "a close-up photo of a plain surface"
+  ],
+  "scenery": [
+    "a photo of an unremarkable landscape",
+    "a photo of an empty street",
+    "a dull photo of a road and buildings",
+    "a photo of a grey cloudy field",
+    "a photo of a parking lot",
+    "a plain photo of a hillside"
+  ],
+  "black": [
+    "a completely black photo",
+    "a black image taken in a pocket",
+    "a photo that is entirely dark",
+    "a black screen with nothing visible"
+  ],
+  "normal": [
+    "a photo of a person",
+    "a selfie of a smiling person",
+    "a photo of friends together",
+    "a group photo of a family",
+    "a photo of a child playing",
+    "a photo of a baby",
+    "a photo of a pet",
+    "a photo of a dog",
+    "a photo of a cat",
+    "a beautiful landscape with mountains",
+    "a photo of a famous travel landmark",
+    "a photo of a city skyline at night",
+    "a photo of a building",
+    "a photo of a sandy beach and the sea",
+    "a photo of a snowy mountain",
+    "a photo at a concert",
+    "a photo of a car",
+    "a photo of flowers",
+    "a photo of a birthday party",
+    "a photo of a wedding",
+    "a photo of people playing sports",
+    "a stunning sunset over the sea",
+    "a photo of a painting in a museum",
+    "a photo of a hiking trail in a forest",
+    "a portrait of a woman",
+    "a photo of a man outdoors",
+    "a photo of a holiday trip",
+    "a photo of a bird",
+    "a photo of a bicycle",
+    "a photo of a garden"
+  ]
+}
