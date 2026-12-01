@@ -106,17 +106,6 @@ struct CleanUpView: View {
 
     private var currentItems: [Suggestion] { model.visibleItems }
 
-    private static func title(_ filter: ResultsFilter) -> String {
-        switch filter {
-        case .all: "All"
-        case .duplicates: "Duplicates"
-        case .screenshots: "Screenshots"
-        case .blurry: "Blurry"
-        case .otherClutter: "Other clutter"
-        case .learned: "Learned"
-        }
-    }
-
     private var results: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
@@ -128,7 +117,7 @@ struct CleanUpView: View {
                 ], selection: $model.tab, segmentWidth: 130)
                 ScrollView(.horizontal, showsIndicators: false) {
                     SegmentBar(segments: ResultsFilter.allCases.map {
-                        .init(value: $0, title: Self.title($0), count: model.count(model.tab, $0))
+                        .init(value: $0, title: $0.title, count: model.count(model.tab, $0))
                     }, selection: $model.filter, segmentWidth: 124)
                 }
                 .scrollBounceBehavior(.basedOnSize)

@@ -14,24 +14,39 @@ public struct SuggestionGroup: Identifiable, Equatable, Sendable {
 
 public enum ResultsTab: Sendable, Equatable { case toDelete, maybe, kept }
 
-public enum ResultsFilter: Sendable, CaseIterable { case all, duplicates, screenshots, blurry, otherClutter, learned }
+public enum ResultsFilter: Sendable, CaseIterable {
+    case all, duplicates, screens, documents, savedImages, foodScenery, blurryDark, other, learned
+
+    public var title: String {
+        switch self {
+        case .all: "All"
+        case .duplicates: "Duplicates"
+        case .screens: "Screens & screenshots"
+        case .documents: "Documents"
+        case .savedImages: "Saved images"
+        case .foodScenery: "Food & scenery"
+        case .blurryDark: "Blurry & dark"
+        case .other: "Other"
+        case .learned: "Learned"
+        }
+    }
+}
 
 extension ResultsFilter {
-    func matches(_ s: Suggestion) -> Bool {
-        switch (self, s.kind) {
-        case (.all, _): return true
-        case (.learned, .learned): return true
-        case (.duplicates, .exactDuplicate), (.duplicates, .nearDuplicate): return true
-        case (.screenshots, .clutter(.screenshot)): return true
-        case (.blurry, .clutter(.veryBlurry)), (.blurry, .clutter(.blurry)): return true
-        case (.otherClutter, .clutter(.dark)), (.otherClutter, .clutter(.accidental)),
-             (.otherClutter, .clutter(.utility)), (.otherClutter, .clutter(.lowQuality)),
-             (.otherClutter, .clutter(.screen)), (.otherClutter, .clutter(.receipt)),
-             (.otherClutter, .clutter(.document)), (.otherClutter, .clutter(.note)),
-             (.otherClutter, .clutter(.ticketSign)), (.otherClutter, .clutter(.savedImage)),
-             (.otherClutter, .clutter(.food)), (.otherClutter, .clutter(.plainSurface)),
-             (.otherClutter, .clutter(.scenery)): return true
-        default: return false
+    public func matches(_ s: Suggestion) -> Bool {
+        switch s.kind {
+        case .exactDuplicate, .nearDuplicate: return self == .all || self == .duplicates
+        case .learned: return self == .all || self == .learned
+        case .clutter(let k):
+            if self == .all { return true }
+            switch k {
+            case .screenshot, .screen: return self == .screens
+            case .receipt, .document, .note, .ticketSign, .utility: return self == .documents
+            case .savedImage: return self == .savedImages
+            case .food, .scenery: return self == .foodScenery
+            case .dark, .veryBlurry, .blurry, .accidental: return self == .blurryDark
+            case .plainSurface, .lowQuality: return self == .other
+            }
         }
     }
 }
@@ -58,6 +73,7 @@ public final class CleanUpModel {
     public private(set) var analyzedCount = 0
 
     private var keepers: [String: AssetInfo] = [:]
+    private var semanticByID: [String: SemanticMatch] = [:]
     private var qualityByID: [String: QualitySignals] = [:]
     /// In-memory copy of the store's kept list (id -> modification date when kept).
     private var keptMap: [String: Date?] = [:]
@@ -115,6 +131,8 @@ public final class CleanUpModel {
 
     /// Current tab and filter, in group order.
     public var visibleItems: [Suggestion] { items(tab, filter) }
+
+    func semanticMatch(for assetID: String) -> SemanticMatch? { semanticByID[assetID] }
 
     public func quality(for assetID: String) -> QualitySignals? { qualityByID[assetID] }
     /// Every asset analysed in the last run (for diagnostics export).
@@ -554,6 +572,7 @@ public final class CleanUpModel {
         keepers = result.keepers
         qualityByID = result.quality
         features = result.features
+        semanticByID = result.semantic
         analyzedAssets = result.analyzedAssets
         analysedGeneration = preferences == nil ? nil : (result.preferenceGeneration ?? 1)
         filter = .all

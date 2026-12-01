@@ -31,6 +31,10 @@ public struct AnalysisResult: Sendable {
     public let embeddings: [String: [Float]]
     /// assetID -> full preference feature vector, for every asset with an embedding.
     public let features: [String: [Float]]
+    /// assetID -> semantic match, for every analysed asset with an embedding (when a classifier is set).
+    public let semantic: [String: SemanticMatch]
+    /// Categories the user habitually removes (empty without a classifier).
+    public let habits: Set<SemanticCategory>
     /// Generation of the preference snapshot used for this run, if any.
     public let preferenceGeneration: Int?
     /// Every asset that was analysed, suggested or not (used by diagnostics export).
@@ -39,10 +43,13 @@ public struct AnalysisResult: Sendable {
     public init(suggestions: [Suggestion], unavailableCount: Int, analyzedCount: Int,
                 keepers: [String: AssetInfo] = [:], quality: [String: QualitySignals] = [:],
                 embeddings: [String: [Float]] = [:], features: [String: [Float]] = [:],
+                semantic: [String: SemanticMatch] = [:], habits: Set<SemanticCategory> = [],
                 preferenceGeneration: Int? = nil, analyzedAssets: [AssetInfo] = []) {
         self.analyzedAssets = analyzedAssets
         self.embeddings = embeddings
         self.features = features
+        self.semantic = semantic
+        self.habits = habits
         self.preferenceGeneration = preferenceGeneration
         self.quality = quality
         self.keepers = keepers
@@ -58,16 +65,19 @@ public actor AnalysisPipeline {
     private let library: any PhotoLibrary
     private let cache: AnalysisCache
     private let worker: VisionWorker
+    private let semantic: SemanticClassifier?
     private let maxConcurrency: Int
     /// Completes when the most recently started run (and every run before it) has fully finished.
     private var current: Task<Void, Never>?
 
     /// Blocking work (Vision, dHash, GRDB) runs on `worker`'s queue and GRDB's queue,
     /// never on the cooperative thread pool.
-    public init(library: any PhotoLibrary, cache: AnalysisCache, worker: VisionWorker, maxConcurrency: Int = 4) {
+    public init(library: any PhotoLibrary, cache: AnalysisCache, worker: VisionWorker,
+                semantic: SemanticClassifier? = nil, maxConcurrency: Int = 4) {
         self.library = library
         self.cache = cache
         self.worker = worker
+        self.semantic = semantic
         self.maxConcurrency = max(1, maxConcurrency)
     }
 
@@ -161,8 +171,27 @@ public actor AnalysisPipeline {
             })
         // Every member of every group (keepers included) is excluded: duplicates win over clutter.
         let grouped = Set(groups.flatMap(\.members).map(\.id))
+        var semanticByID: [String: SemanticMatch] = [:]
+        if let semantic {
+            for (id, e) in embeddingByID { if let m = semantic.classify(e) { semanticByID[id] = m } }
+        }
         let clutter = ClutterClassifier.suggestions(for: analyzed.map(\.info), quality: { qualityByID[$0] },
-                                                    excluding: grouped)
+                                                    semantic: { semanticByID[$0] }, excluding: grouped)
+        var habits: Set<SemanticCategory> = []
+        if let semantic {
+            let singles = (try? await cache.trainingSinglesAsync()) ?? []
+            habits = HabitRule.habits(singles.compactMap { sample in
+                guard sample.features.version == PreferenceFeatures.version,
+                      sample.features.values.count >= SemanticClassifier.embeddingCount else { return nil }
+                let m = semantic.classify(Array(sample.features.values.prefix(SemanticClassifier.embeddingCount)))
+                return (category: m?.category, isRemove: sample.isRemove)
+            })
+        }
+        var protectedKeeps = preference?.protectedKeeps
+        if protectedKeeps == nil, !habits.isEmpty {
+            let latest = (try? await cache.latestLabelsAsync()) ?? [:]
+            protectedKeeps = Set(latest.compactMap { $0.value ? nil : $0.key })
+        }
         var suggestions = duplicateSuggestions
         if let preference {
             let pRemove: (String) -> Double? = { id in
@@ -173,9 +202,11 @@ public actor AnalysisPipeline {
             let learned = LearnedSuggester.suggestions(
                 for: analyzed.map(\.info), pRemove: pRemove, qualified: preference.status.qualified,
                 protected: preference.protectedKeeps, excluding: grouped.union(clutter.map(\.id)))
-            suggestions += adjusted + learned
+            suggestions += HabitRule.apply(adjusted, categoryOf: { semanticByID[$0]?.category }, habits: habits,
+                                           protected: protectedKeeps ?? []) + learned
         } else {
-            suggestions += clutter
+            suggestions += HabitRule.apply(clutter, categoryOf: { semanticByID[$0]?.category }, habits: habits,
+                                           protected: protectedKeeps ?? [])
         }
         let byID = Dictionary(groups.flatMap(\.members).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var keepers: [String: AssetInfo] = [:]
@@ -183,7 +214,7 @@ public actor AnalysisPipeline {
         return AnalysisResult(suggestions: suggestions, unavailableCount: unavailable,
                               analyzedCount: analyzed.count, keepers: keepers, quality: qualityByID,
                               embeddings: embeddingByID, features: featuresByID,
-                              preferenceGeneration: preference?.generation,
+                              semantic: semanticByID, habits: habits, preferenceGeneration: preference?.generation,
                               analyzedAssets: analyzed.map(\.info))
     }
 

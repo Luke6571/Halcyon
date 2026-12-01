@@ -365,13 +365,13 @@ final class CleanUpModelTests: XCTestCase {
         let (m, _) = try filterModel()
         XCTAssertEqual(m.count(.toDelete, .all), 2)
         XCTAssertEqual(m.count(.toDelete, .duplicates), 1)
-        XCTAssertEqual(m.count(.toDelete, .otherClutter), 1)
-        XCTAssertEqual(m.count(.maybe, .blurry), 1)
-        XCTAssertEqual(m.count(.maybe, .screenshots), 1)
+        XCTAssertEqual(m.count(.toDelete, .blurryDark), 1)
+        XCTAssertEqual(m.count(.maybe, .blurryDark), 1)
+        XCTAssertEqual(m.count(.maybe, .screens), 1)
         XCTAssertEqual(m.count(.maybe, .all), 2)
         XCTAssertEqual(m.count(.kept, .all), 0)
         m.tab = .maybe
-        m.filter = .blurry
+        m.filter = .blurryDark
         XCTAssertEqual(m.visibleItems.map(\.id), ["bl"])
         m.filter = .all
         XCTAssertEqual(Set(m.visibleItems.map(\.id)), ["bl", "sc"])
@@ -381,16 +381,55 @@ final class CleanUpModelTests: XCTestCase {
 
     func test_deleteWithFilter_onlyDeletesVisible() async throws {
         let (m, lib) = try filterModel()
-        m.filter = .otherClutter
+        m.filter = .blurryDark
         await m.deleteTicked()
         let deleted = await lib.deleteRequests
         XCTAssertEqual(deleted, [["c"]])
         XCTAssertTrue(m.ticked.contains("d"))
         // A filter with nothing ticked deletes nothing.
-        m.filter = .blurry
+        m.filter = .screens
         await m.deleteTicked()
         let again = await lib.deleteRequests
         XCTAssertEqual(again, [["c"]])
+    }
+
+    func test_filters_mapKinds() {
+        func s(_ k: SuggestionKind) -> Suggestion {
+            Suggestion(id: "x", asset: info("x", offset: 0, size: 1), groupID: UUID(), keeperID: nil, reason: "",
+                       startsTicked: false, kind: k)
+        }
+        let expected: [(ResultsFilter, [ClutterKind])] = [
+            (.screens, [.screenshot, .screen]),
+            (.documents, [.receipt, .document, .note, .ticketSign, .utility]),
+            (.savedImages, [.savedImage]),
+            (.foodScenery, [.food, .scenery]),
+            (.blurryDark, [.dark, .veryBlurry, .blurry, .accidental]),
+            (.other, [.plainSurface, .lowQuality]),
+        ]
+        for kind in ClutterKind.allCases {
+            let owners = expected.filter { $0.1.contains(kind) }.map(\.0)
+            XCTAssertEqual(owners.count, 1, "\(kind)")
+            for f in ResultsFilter.allCases where f != .all {
+                XCTAssertEqual(f.matches(s(.clutter(kind))), owners.contains(f), "\(f) \(kind)")
+            }
+        }
+        XCTAssertTrue(ResultsFilter.learned.matches(s(.learned)))
+        XCTAssertTrue(ResultsFilter.duplicates.matches(s(.exactDuplicate)))
+        XCTAssertEqual(ResultsFilter.allCases.map(\.title), [
+            "All", "Duplicates", "Screens & screenshots", "Documents", "Saved images", "Food & scenery",
+            "Blurry & dark", "Other", "Learned"])
+    }
+
+    func test_diagnosticsCSV_hasSemanticColumns() throws {
+        let (m, _, _) = try makeModel()
+        let b2 = info("b2", offset: 1001, size: 1500)
+        m.applyForTesting(AnalysisResult(
+            suggestions: [clutter("b2", asset: b2)], unavailableCount: 0, analyzedCount: 1,
+            semantic: ["b2": SemanticMatch(category: .receipt, probability: 0.75, blackProbability: 0.125)],
+            analyzedAssets: [b2]))
+        let lines = CleanUpModel.diagnosticsCSV(m.diagnosticsRows()).split(separator: "\n")
+        XCTAssertTrue(lines[0].contains("semanticCategory,semanticProbability,blackProbability"))
+        XCTAssertTrue(lines[1].contains("receipt,0.75000,0.12500"), String(lines[1]))
     }
 
     func test_keepAll_respectsFilter() throws {
@@ -403,7 +442,7 @@ final class CleanUpModelTests: XCTestCase {
 
     func test_apply_resetsFilter() throws {
         let (m, _) = try filterModel()
-        m.filter = .blurry
+        m.filter = .blurryDark
         m.applyForTesting(AnalysisResult(suggestions: [], unavailableCount: 0, analyzedCount: 0))
         XCTAssertEqual(m.filter, .all)
     }

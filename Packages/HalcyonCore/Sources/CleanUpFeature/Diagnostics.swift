@@ -15,6 +15,7 @@ public struct DiagnosticsRow: Sendable {
     public let quality: QualitySignals?
     public let learnedRemove: Double?
     public let hasEmbedding: Bool
+    public let semantic: SemanticMatch?
 }
 
 extension CleanUpModel {
@@ -31,7 +32,7 @@ extension CleanUpModel {
                 kind: s.map { Self.kindName($0.kind) } ?? "-",
                 reason: s?.reason ?? "", keeperID: s?.keeperID,
                 quality: quality(for: a.id), learnedRemove: learnedScore(for: a.id),
-                hasEmbedding: hasFeatures(a.id))
+                hasEmbedding: hasFeatures(a.id), semantic: semanticMatch(for: a.id))
         }
     }
 
@@ -51,7 +52,8 @@ extension CleanUpModel {
         let df = ISO8601DateFormatter()
         var lines = ["index,date,tab,kind,reason,favourite,album,screenshot,edited,width,height,fileSize,"
             + "sharpness,meanLuma,darkFraction,brightFraction,aesthetics,isUtility,faces,faceQuality,eyesClosed,"
-            + "learnedRemove,hasEmbedding,keeperID,assetID"]
+            + "learnedRemove,hasEmbedding,"
+            + "semanticCategory,semanticProbability,blackProbability,keeperID,assetID"]
         for r in rows {
             let a = r.asset, qs = r.quality
             lines.append([
@@ -61,7 +63,9 @@ extension CleanUpModel {
                 n(qs?.sharpness), n(qs?.meanLuma), n(qs?.darkFraction), n(qs?.brightFraction), n(qs?.aesthetics),
                 qs?.isUtility.map { "\($0)" } ?? "", qs.map { "\($0.faceCount)" } ?? "", n(qs?.faceQuality),
                 qs.map { "\($0.eyesClosedCount)" } ?? "",
-                n(r.learnedRemove), "\(r.hasEmbedding)", q(r.keeperID ?? ""), q(a.id),
+                n(r.learnedRemove), "\(r.hasEmbedding)",
+                r.semantic?.category?.rawValue ?? "", n(r.semantic?.probability), n(r.semantic?.blackProbability),
+                q(r.keeperID ?? ""), q(a.id),
             ].joined(separator: ","))
         }
         return lines.joined(separator: "\n") + "\n"

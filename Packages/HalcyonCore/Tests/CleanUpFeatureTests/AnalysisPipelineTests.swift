@@ -45,6 +45,15 @@ private final class FakeEmbedder: ImageEmbedder, @unchecked Sendable {
     }
 }
 
+/// Always returns the same vector.
+private final class ConstEmbedder: ImageEmbedder, @unchecked Sendable {
+    let identifier = "fake-embedder@1"
+    let dimension = 512
+    let vector: [Float]
+    init(_ v: [Float]) { vector = v }
+    func embed(_ image: CGImage) throws -> [Float] { vector }
+}
+
 final class AnalysisPipelineTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_700_000_000)
     private var range: DateRange { DateRange(start: t0.addingTimeInterval(-10), end: t0.addingTimeInterval(100_000)) }
@@ -393,5 +402,90 @@ final class AnalysisPipelineTests: XCTestCase {
         XCTAssertEqual(learned.count, 1)
         XCTAssertTrue(learned.first?.reason.contains("you usually prefer shots like the kept one") ?? false,
                       learned.first?.reason ?? "")
+    }
+
+    // MARK: - Semantic categories and habits
+
+    private func axis(_ i: Int) -> [Float] {
+        var v = [Float](repeating: 0, count: 512)
+        v[i] = 1
+        return v
+    }
+
+    /// document = axis 0, normal = axis 1; paired with the fake embedder.
+    private func classifier() -> SemanticClassifier {
+        SemanticClassifier(prompts: SemanticPrompts(embedderID: "fake-embedder@1", promptVersion: 1, temperature: 100, prompts: [
+            .init(category: "document", text: "d", vector: axis(0)),
+            .init(category: "normal", text: "n", vector: axis(1)),
+        ]), embedderID: "fake-embedder@1")!
+    }
+
+    private func semanticPipeline(_ lib: FakePhotoLibrary, cache: AnalysisCache, vector: [Float],
+                                  semantic: SemanticClassifier?) -> AnalysisPipeline {
+        AnalysisPipeline(library: lib, cache: cache, worker: VisionWorker(embedder: ConstEmbedder(vector)),
+                         semantic: semantic, maxConcurrency: 2)
+    }
+
+    private func docLib() -> FakePhotoLibrary {
+        FakePhotoLibrary(assets: [info("a", size: 1)], thumbnails: ["a": FixtureImages.checkerboard(cells: 16)])
+    }
+
+    func test_pipeline_noSemantic_identicalToBefore() async throws {
+        let lib = docLib()
+        let a = try await semanticPipeline(lib, cache: try AnalysisCache(path: ":memory:"), vector: axis(0), semantic: nil)
+            .run(range: range, allowNetworkPreviews: true) { _ in }
+        let b = try await embeddingPipeline(lib, cache: try AnalysisCache(path: ":memory:"), embedder: FakeEmbedder())
+            .run(range: range, allowNetworkPreviews: true) { _ in }
+        XCTAssertTrue(a.semantic.isEmpty)
+        XCTAssertTrue(a.habits.isEmpty)
+        XCTAssertEqual(a.suggestions.map(\.kind), b.suggestions.map(\.kind))
+    }
+
+    func test_pipeline_semanticCategoryFromEmbedding() async throws {
+        let r = try await semanticPipeline(docLib(), cache: try AnalysisCache(path: ":memory:"), vector: axis(0),
+                                           semantic: classifier())
+            .run(range: range, allowNetworkPreviews: true) { _ in }
+        XCTAssertEqual(r.semantic["a"]?.category, .document)
+        let s = try XCTUnwrap(r.suggestions.first { $0.id == "a" })
+        XCTAssertEqual(s.kind, .clutter(.document))
+        XCTAssertEqual(s.reason, "Document")
+        XCTAssertFalse(s.startsTicked)
+    }
+
+    private func recordLabels(_ cache: AnalysisCache, count: Int, remove: Bool = true, version: Int = PreferenceFeatures.version,
+                              prefix: String = "l") async throws {
+        for i in 0..<count {
+            try await cache.recordLabelAsync(assetID: "\(prefix)\(i)", isRemove: remove, source: "train",
+                                             features: FeatureSnapshot(version: version, values: axis(0) + [0, 0, 0]))
+        }
+    }
+
+    func test_pipeline_habitFromLabels() async throws {
+        let cache = try AnalysisCache(path: ":memory:")
+        try await recordLabels(cache, count: 8)
+        let r = try await semanticPipeline(docLib(), cache: cache, vector: axis(0), semantic: classifier())
+            .run(range: range, allowNetworkPreviews: true) { _ in }
+        XCTAssertEqual(r.habits, [.document])
+        let s = try XCTUnwrap(r.suggestions.first { $0.id == "a" })
+        XCTAssertTrue(s.startsTicked)
+        XCTAssertEqual(s.reason, "Document · you usually remove these")
+    }
+
+    func test_staleSnapshotLabels_ignored() async throws {
+        let cache = try AnalysisCache(path: ":memory:")
+        try await recordLabels(cache, count: 8, version: PreferenceFeatures.version + 1)
+        let r = try await semanticPipeline(docLib(), cache: cache, vector: axis(0), semantic: classifier())
+            .run(range: range, allowNetworkPreviews: true) { _ in }
+        XCTAssertTrue(r.habits.isEmpty)
+        XCTAssertEqual(r.suggestions.first { $0.id == "a" }?.startsTicked, false)
+    }
+
+    func test_habit_protectedKeepFromLabels_notTicked() async throws {
+        let cache = try AnalysisCache(path: ":memory:")
+        try await recordLabels(cache, count: 8)
+        try await cache.recordLabelAsync(assetID: "a", isRemove: false, source: "train", features: nil)
+        let r = try await semanticPipeline(docLib(), cache: cache, vector: axis(0), semantic: classifier())
+            .run(range: range, allowNetworkPreviews: true) { _ in }
+        XCTAssertEqual(r.suggestions.first { $0.id == "a" }?.startsTicked, false)
     }
 }
