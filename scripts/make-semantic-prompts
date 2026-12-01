@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 S="$ROOT/scripts/semantic"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
-python3 -I "$S/tokenize.py" --vocab "$ROOT/Models/bpe_simple_vocab_16e6.txt.gz" \
+python3 -I "$S/clip_tokenize.py" --vocab "$ROOT/Models/bpe_simple_vocab_16e6.txt.gz" \
   --prompts "$S/prompts.json" --out "$TMP/tokens.json"
 swiftc -O -o "$TMP/embed" "$S/embed.swift"
 "$TMP/embed" "$ROOT/Models/MobileCLIP-S2-Text.mlpackage" "$TMP/tokens.json" "$TMP/vectors.json"
@@ -31,6 +31,9 @@ for c in SUGGESTION:
     if not 3 <= cnt[c] <= 8: errs.append(f"{c}: {cnt[c]} prompts (need 3-8)")
 if cnt["black"] < 3: errs.append("black: need >= 3")
 if cnt["normal"] < 20: errs.append("normal: need >= 20")
+alltexts = [t for ts in prompts.values() for t in ts]
+dups = sorted({t for t in alltexts if alltexts.count(t) > 1})
+if dups: errs.append(f"duplicate prompt texts: {dups}")
 extra = set(prompts) - set(cnt)
 if extra: errs.append(f"unknown categories {extra}")
 if errs:
