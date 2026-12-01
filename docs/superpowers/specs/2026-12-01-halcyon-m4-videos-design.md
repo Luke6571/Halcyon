@@ -135,3 +135,11 @@ macOS 15+, Swift 6 strict concurrency, all on the device, M1 8 GB, existing test
    - The Kept list is shared (by asset ID).
    - Clean Up already fetches only images, so the two modes never show the same asset.
 8. **Calibration** is added to the existing reminder. After M4 the user's diagnostics export (extended to videos, with the same columns plus duration, frames checked and change) is used to tune the photo categories and the video thresholds together.
+
+## Tuning after first use (2026-12-01)
+
+- Faster: 4 frames per clip at 256 px (was 8/6 at 512), timeout 15 s (was 60), 3 concurrent samples (was 2). `VideoSignals.revision` is 3, so old cache entries are recomputed.
+- Take candidacy gate: a video that is a candidate only through a time neighbour is sampled only if a neighbour within `takesWindow` has a poster at feature-print distance <= 0.5 or dHash distance <= 12. Posters are computed first for every video.
+- Looser: accidental <= 5 s, long >= 30 s, boring change 0.22, boring bad-frame ratio 0.6, takes window 900 s, take match distance 0.42.
+- New Maybe-only poster rules (no sampling needed): `veryShort` (<= 5 s), `poorPoster` (dark or very blurry poster), `likelyTake` (unsampled videos within the window whose posters are <= 0.3 apart; best by poster sharpness is kept). Order: duplicate, accidental, screen recording, take, long boring, likely take, very short, poor poster. Nothing new is ever ticked; favourites are never suggested; album videos are never ticked.
+- Filters: likely take joins Takes; very short and poor poster join Accidental, now titled "Short & accidental".

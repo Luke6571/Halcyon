@@ -93,8 +93,50 @@ public enum VideoRecommender {
         for v in videos where !consumed.contains(v.id) && !v.isFavorite {
             if let s = sig[v.id], s.duration >= T.longMinDuration, s.sampled,
                s.change < T.boringChange || s.badFrameRatio >= T.boringBadFrameRatio {
+                consumed.insert(v.id)
                 emit(v, keeper: nil, group: UUID(), reason: "Long clip with little happening", ticked: false,
                      kind: .longBoring)
+            }
+        }
+
+        // 6. Likely takes: unsampled videos close in time whose posters look alike (Maybe only).
+        let likelyCands = videos.filter {
+            !consumed.contains($0.id) && $0.creationDate != nil && sig[$0.id].map { !$0.sampled } == true
+        }
+        var luf = UnionFind(count: likelyCands.count)
+        for i in likelyCands.indices {
+            for j in likelyCands.indices where j > i {
+                guard let di = likelyCands[i].creationDate, let dj = likelyCands[j].creationDate,
+                      abs(di.timeIntervalSince(dj)) <= T.takesWindow,
+                      sig[likelyCands[i].id]!.posterPrint.distance(to: sig[likelyCands[j].id]!.posterPrint)
+                        <= T.likelyTakePosterDistance else { continue }
+                luf.union(i, j)
+            }
+        }
+        var lgroups: [Int: [AssetInfo]] = [:]
+        for i in likelyCands.indices { lgroups[luf.find(i), default: []].append(likelyCands[i]) }
+        for members in lgroups.values.filter({ $0.count > 1 }).sorted(by: { $0[0].id < $1[0].id }) {
+            let keeper = members.min { takeKeeperOrder($0, $1, sig) }!
+            let gid = UUID()
+            for m in members {
+                consumed.insert(m.id)
+                guard m.id != keeper.id, !m.isFavorite else { continue }
+                emit(m, keeper: keeper, group: gid, reason: "Looks like another take of a video you're keeping",
+                     ticked: false, kind: .likelyTake)
+            }
+        }
+
+        // 7. Very short, 8. Poor poster (no sampling needed; Maybe only).
+        for v in videos where !consumed.contains(v.id) && !v.isFavorite {
+            guard let s = sig[v.id] else { continue }
+            if s.duration <= T.accidentalMaxDuration {
+                emit(v, keeper: nil, group: UUID(), reason: "Very short clip", ticked: false, kind: .veryShort)
+            } else if let q = s.posterQuality {
+                if QualityThresholds.isDark(q) {
+                    emit(v, keeper: nil, group: UUID(), reason: "Looks dark", ticked: false, kind: .poorPoster)
+                } else if q.sharpness < QualityThresholds.veryBlurrySharpness {
+                    emit(v, keeper: nil, group: UUID(), reason: "Looks blurry", ticked: false, kind: .poorPoster)
+                }
             }
         }
         return (out, keepers)
@@ -130,12 +172,13 @@ public enum VideoRecommender {
         return a.id < b.id
     }
 
+    /// (unsampled videos use their poster's sharpness)
     /// favourite -> more good-face frames -> higher median sharpness -> fewer bad frames -> longer -> earlier -> id
     private static func takeKeeperOrder(_ a: AssetInfo, _ b: AssetInfo, _ sig: [String: VideoSignals]) -> Bool {
         if a.isFavorite != b.isFavorite { return a.isFavorite }
         let sa = sig[a.id]!, sb = sig[b.id]!
         if sa.goodFaceFrames != sb.goodFaceFrames { return sa.goodFaceFrames > sb.goodFaceFrames }
-        if sa.medianSharpness != sb.medianSharpness { return sa.medianSharpness > sb.medianSharpness }
+        if sa.keeperSharpness != sb.keeperSharpness { return sa.keeperSharpness > sb.keeperSharpness }
         let ba = sa.frames.filter(\.isBad).count, bb = sb.frames.filter(\.isBad).count
         if ba != bb { return ba < bb }
         if sa.duration != sb.duration { return sa.duration > sb.duration }

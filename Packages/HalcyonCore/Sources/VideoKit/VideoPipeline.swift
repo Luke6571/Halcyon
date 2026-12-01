@@ -72,8 +72,8 @@ public actor VideoPipeline {
     private static let posterMaxPixel = 512
     private static let posterConcurrency = 4
     /// Stand-in duration for a video whose length is unknown (nil in Photos and not measurable). It sits between
-    /// the accidental (<= 3 s) and long (>= 60 s) thresholds, so neither rule can match it.
-    static let unknownDuration: TimeInterval = 30
+    /// the accidental (<= 5 s) and long (>= 30 s) thresholds, so neither rule can match it.
+    static let unknownDuration: TimeInterval = 15
 
     private let library: any PhotoLibrary
     private let cache: AnalysisCache
@@ -122,49 +122,56 @@ public actor VideoPipeline {
     ) async throws -> VideoAnalysisResult {
         try Task.checkCancellation()
         let videos = try await library.assets(in: range, mediaTypes: [.video])
-        let candidates = Self.candidateIDs(videos)
         let library = self.library, cache = self.cache, analyzer = self.analyzer
         let timeout = sampleTimeout
         let breaker = FetchBreaker(limit: Self.consecutiveFetchFailureLimit)
 
-        // 1. Cache first; everything else gets poster-only signals (cached unless it still needs sampling).
+        // 1. Posters first, for every video: cache hit, else poster-only signals (nothing is cached yet).
         var outcomes: [String: Outcome] = [:]
         var processed = 0
         onProgress(VideoProgress(phase: .poster, processed: 0, total: videos.count))
-        let phase1: [(AssetInfo, Outcome?, Bool)] = try await Self.boundedMap(videos, limit: Self.posterConcurrency, work: { info in
-            let needsSampling = candidates.contains(info.id)
-            if let hit = try await Self.cached(info, cache: cache),
-               hit.sampled || hit.sampleUnreadable || !needsSampling {
-                return (info, Outcome(signals: hit), false)
+        let phase1: [(AssetInfo, VideoSignals?, Bool)] = try await Self.boundedMap(videos, limit: Self.posterConcurrency, work: { info in
+            if let hit = try await Self.cached(info, cache: cache) { return (info, hit, true) }
+            guard let poster = try await Self.poster(info, library: library, allowNetwork: allowNetwork) else {
+                return (info, nil, false)
             }
-            guard needsSampling else {
-                guard let poster = try await Self.poster(info, library: library, allowNetwork: allowNetwork),
-                      let s = try await Self.analyse(analyzer, poster: poster, asset: nil, info: info, sample: false, timeout: timeout)
-                else { return (info, nil, false) }
-                try? await cache.upsertVideoAsync(assetID: info.id, modificationDate: info.modificationDate, s)
-                return (info, Outcome(signals: s), false)
-            }
-            return (info, nil, true)
+            let s = try await Self.posterSignals(analyzer, poster: poster, info: info)
+            return (info, s, false)
         }, each: {
             processed += 1
             onProgress(VideoProgress(phase: .poster, processed: processed, total: videos.count))
         })
-        var toSample: [AssetInfo] = []
-        for (info, outcome, needs) in phase1 {
-            if let outcome { outcomes[info.id] = outcome } else if needs { toSample.append(info) }
-        }
+        var posters: [String: VideoSignals] = [:]
+        for (info, s, _) in phase1 { if let s { posters[info.id] = s } }
 
-        // 2. Sample candidates, at most `maxConcurrentSampling` at a time.
+        // 2. Decide candidates from the posters, then sample them, at most `maxConcurrentSampling` at a time.
+        let candidates = Self.candidateIDs(videos, posters: posters)
+        var toSample: [(AssetInfo, VideoSignals)] = []
+        for (info, s, fromCache) in phase1 {
+            let needsSampling = candidates.contains(info.id)
+            guard let s else {
+                if needsSampling { outcomes[info.id] = Outcome(signals: nil, notChecked: true) }
+                continue
+            }
+            if fromCache, s.sampled || s.sampleUnreadable || !needsSampling {
+                outcomes[info.id] = Outcome(signals: s)
+            } else if needsSampling {
+                toSample.append((info, s))
+            } else {
+                try? await cache.upsertVideoAsync(assetID: info.id, modificationDate: info.modificationDate, s)
+                outcomes[info.id] = Outcome(signals: s)
+            }
+        }
         var sampled = 0
         onProgress(VideoProgress(phase: .sampling, processed: 0, total: toSample.count))
-        let phase2: [Outcome] = try await Self.boundedMap(toSample, limit: VideoThresholds.maxConcurrentSampling, work: { info in
-            try await Self.sample(info, library: library, cache: cache, analyzer: analyzer,
+        let phase2: [Outcome] = try await Self.boundedMap(toSample, limit: VideoThresholds.maxConcurrentSampling, work: { item in
+            try await Self.sample(item.0, base: item.1, library: library, cache: cache, analyzer: analyzer,
                                   allowNetwork: allowNetwork, timeout: timeout, breaker: breaker)
         }, each: {
             sampled += 1
             onProgress(VideoProgress(phase: .sampling, processed: sampled, total: toSample.count))
         })
-        for (info, outcome) in zip(toSample, phase2) { outcomes[info.id] = outcome }
+        for (item, outcome) in zip(toSample, phase2) { outcomes[item.0.id] = outcome }
 
         // 3. Recommend.
         try Task.checkCancellation()
@@ -186,8 +193,10 @@ public actor VideoPipeline {
                                    analyzedCount: signals.count, stoppedFetchingEarly: breaker.didSkip)
     }
 
-    /// Ids of videos worth looking inside: very short, long, or with another video within the takes window.
-    static func candidateIDs(_ videos: [AssetInfo]) -> Set<String> {
+    /// Ids of videos worth looking inside: very short or long, or with a look-alike neighbour: another video
+    /// within the takes window whose poster is close (feature-print distance <= `takePosterGate` or dHash
+    /// distance <= `takePosterHashGate`). A neighbour with a very different poster does not make a candidate.
+    static func candidateIDs(_ videos: [AssetInfo], posters: [String: VideoSignals]) -> Set<String> {
         var out = Set<String>()
         for v in videos {
             // An unknown duration is not a candidate on its own (only a neighbour can make it one).
@@ -195,8 +204,17 @@ public actor VideoPipeline {
             if d <= VideoThresholds.accidentalMaxDuration || d >= VideoThresholds.longMinDuration { out.insert(v.id) }
         }
         let dated = videos.compactMap { v in v.creationDate.map { (v.id, $0) } }.sorted { $0.1 < $1.1 }
-        for i in dated.indices.dropLast() where dated[i + 1].1.timeIntervalSince(dated[i].1) <= VideoThresholds.takesWindow {
-            out.insert(dated[i].0); out.insert(dated[i + 1].0)
+        for i in dated.indices {
+            guard let a = posters[dated[i].0] else { continue }
+            var j = i + 1
+            while j < dated.count, dated[j].1.timeIntervalSince(dated[i].1) <= VideoThresholds.takesWindow {
+                if let b = posters[dated[j].0],
+                   a.posterPrint.distance(to: b.posterPrint) <= VideoThresholds.takePosterGate
+                    || AnalysisKit.PerceptualHash.hamming(a.posterDHash, b.posterDHash) <= VideoThresholds.takePosterHashGate {
+                    out.insert(dated[i].0); out.insert(dated[j].0)
+                }
+                j += 1
+            }
         }
         return out
     }
@@ -223,11 +241,9 @@ public actor VideoPipeline {
         }
     }
 
-    private static func analyse(_ analyzer: VideoAnalyzer, poster: CGImage, asset: AVAsset?, info: AssetInfo,
-                                duration: TimeInterval? = nil, sample: Bool, timeout: TimeInterval) async throws -> VideoSignals? {
+    private static func posterSignals(_ analyzer: VideoAnalyzer, poster: CGImage, info: AssetInfo) async throws -> VideoSignals? {
         do {
-            return try await analyzer.analyse(poster: poster, asset: asset, duration: duration ?? info.duration ?? unknownDuration,
-                                              sample: sample, timeout: timeout)
+            return try await analyzer.analysePoster(poster, duration: info.duration ?? unknownDuration)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -238,16 +254,12 @@ public actor VideoPipeline {
     /// Caching rules: cache only a completed sample, or an unreadable copy (as poster-only, so it is not
     /// retried forever). An unavailable copy or a timeout is never cached and counts as not checked inside.
     private static func sample(
-        _ info: AssetInfo, library: any PhotoLibrary, cache: AnalysisCache, analyzer: VideoAnalyzer,
+        _ info: AssetInfo, base: VideoSignals, library: any PhotoLibrary, cache: AnalysisCache, analyzer: VideoAnalyzer,
         allowNetwork: Bool, timeout: TimeInterval, breaker: FetchBreaker
     ) async throws -> Outcome {
-        guard let poster = try await poster(info, library: library, allowNetwork: allowNetwork) else {
-            return Outcome(signals: nil, notChecked: true)
-        }
         if breaker.isTripped {
             breaker.noteSkipped()
-            let s = try await analyse(analyzer, poster: poster, asset: nil, info: info, sample: false, timeout: timeout)
-            return Outcome(signals: s, notChecked: true)
+            return Outcome(signals: base, notChecked: true)
         }
         let asset: AVAsset?
         do {
@@ -259,20 +271,20 @@ public actor VideoPipeline {
         }
         guard let asset else {
             breaker.record(success: false)
-            let s = try await analyse(analyzer, poster: poster, asset: nil, info: info, sample: false, timeout: timeout)
-            return Outcome(signals: s, notChecked: true)
+            return Outcome(signals: base, notChecked: true)
         }
         // A nil duration is read from the fetched copy; if that fails too, the stand-in keeps duration rules off.
-        var measured: TimeInterval?
-        if info.duration == nil, let d = try? await asset.load(.duration).seconds, d.isFinite, d > 0 { measured = d }
+        var start = base
+        if info.duration == nil, let d = try? await asset.load(.duration).seconds, d.isFinite, d > 0 { start.duration = d }
         try Task.checkCancellation()
-        guard var s = try await analyse(analyzer, poster: poster, asset: asset, info: info, duration: measured,
-                                        sample: true, timeout: timeout)
-        else {
+        var s: VideoSignals
+        do {
+            s = try await analyzer.sampleFrames(into: start, asset: asset, timeout: timeout)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
             // The sample failed outright: fall back to poster-only signals (uncached, retried next run).
-            let fallback = try await analyse(analyzer, poster: poster, asset: nil, info: info, duration: measured,
-                                             sample: false, timeout: timeout)
-            return Outcome(signals: fallback, notChecked: true)
+            return Outcome(signals: start, notChecked: true)
         }
         breaker.record(success: s.sampled || s.sampleUnreadable)
         if s.sampled {

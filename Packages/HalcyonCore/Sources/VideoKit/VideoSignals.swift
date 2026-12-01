@@ -28,13 +28,15 @@ public struct VideoFrameSignals: Sendable, Hashable, Codable {
 
 public struct VideoSignals: Sendable, Hashable, Codable {
     /// Bump when the extraction changes so cached values are recomputed.
-    public static let revision = 2
+    public static let revision = 3
 
     public var duration: TimeInterval
     public var posterDHash: UInt64
     public var posterPrint: FeaturePrint
     /// Empty when the video was not frame-sampled.
     public var frames: [VideoFrameSignals]
+    /// Quality of the poster frame; nil for blobs cached before it existed.
+    public var posterQuality: QualitySignals?
     /// A frame sample was requested but timed out or was unreadable; `frames` is then empty. VideoPipeline caches
     /// an unreadable one as poster-only (`sampleUnreadable`), and never caches a timed-out one (retried next run).
     public var sampleIncomplete: Bool
@@ -43,7 +45,8 @@ public struct VideoSignals: Sendable, Hashable, Codable {
     public var sampleUnreadable: Bool
 
     public init(duration: TimeInterval, posterDHash: UInt64, posterPrint: FeaturePrint, frames: [VideoFrameSignals],
-                sampleIncomplete: Bool = false, sampleUnreadable: Bool = false) {
+                sampleIncomplete: Bool = false, sampleUnreadable: Bool = false, posterQuality: QualitySignals? = nil) {
+        self.posterQuality = posterQuality
         self.sampleUnreadable = sampleUnreadable
         self.sampleIncomplete = sampleIncomplete
         self.duration = duration; self.posterDHash = posterDHash
@@ -51,7 +54,7 @@ public struct VideoSignals: Sendable, Hashable, Codable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case duration, posterDHash, posterPrint, frames, sampleIncomplete, sampleUnreadable
+        case duration, posterDHash, posterPrint, frames, posterQuality, sampleIncomplete, sampleUnreadable
     }
 
     /// Blobs cached before `sampleUnreadable` existed decode with it false.
@@ -61,6 +64,7 @@ public struct VideoSignals: Sendable, Hashable, Codable {
         posterDHash = try c.decode(UInt64.self, forKey: .posterDHash)
         posterPrint = try c.decode(FeaturePrint.self, forKey: .posterPrint)
         frames = try c.decode([VideoFrameSignals].self, forKey: .frames)
+        posterQuality = try c.decodeIfPresent(QualitySignals.self, forKey: .posterQuality)
         sampleIncomplete = try c.decode(Bool.self, forKey: .sampleIncomplete)
         sampleUnreadable = try c.decodeIfPresent(Bool.self, forKey: .sampleUnreadable) ?? false
     }
@@ -80,6 +84,9 @@ public struct VideoSignals: Sendable, Hashable, Codable {
         for i in 1..<frames.count { total += frames[i - 1].print.distance(to: frames[i].print) }
         return Double(total / Float(frames.count - 1))
     }
+
+    /// Sharpness used to rank takes: the median of sampled frames, else the poster's.
+    public var keeperSharpness: Double { sampled ? medianSharpness : (posterQuality?.sharpness ?? 0) }
 
     public var anyFaces: Bool { frames.contains { $0.quality.faceCount > 0 } }
 

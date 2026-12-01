@@ -21,7 +21,7 @@ public final class FrameSampler: Sendable {
     public init() {
         let queue = OperationQueue()
         queue.name = "com.halcyon.frame-sampler"
-        queue.maxConcurrentOperationCount = 2
+        queue.maxConcurrentOperationCount = VideoThresholds.maxConcurrentSampling
         queue.qualityOfService = .utility
         self.queue = queue
     }
@@ -30,7 +30,7 @@ public final class FrameSampler: Sendable {
     /// long side. Returns `[]` when the asset is unreadable (no video track, zero duration, errors) and
     /// whatever was extracted when `timeout` expires (generation is then cancelled). Cancelling the
     /// calling task also cancels generation and returns what was extracted so far.
-    public func sample(_ asset: AVAsset, count: Int, maxPixel: Int, timeout: TimeInterval = 60) async throws -> FrameSample {
+    public func sample(_ asset: AVAsset, count: Int, maxPixel: Int, timeout: TimeInterval = VideoThresholds.timeout) async throws -> FrameSample {
         guard count > 0, timeout > 0 else { return FrameSample(frames: [], complete: false) }
         try Task.checkCancellation()
         let box = Box(asset)

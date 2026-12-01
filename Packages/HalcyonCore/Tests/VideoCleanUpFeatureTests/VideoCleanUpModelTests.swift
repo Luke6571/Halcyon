@@ -79,7 +79,7 @@ final class VideoCleanUpModelTests: XCTestCase {
     func test_filters() throws {
         let m = try makeModel().model
         XCTAssertEqual(VideoFilter.allCases.map(\.title),
-                       ["All", "Duplicates", "Accidental", "Takes", "Screen recordings", "Long & boring"])
+                       ["All", "Duplicates", "Short & accidental", "Takes", "Screen recordings", "Long & boring"])
         func ids(_ tab: ResultsTab, _ f: VideoFilter) -> Set<String> {
             m.filter = f; m.tab = tab
             return Set(m.visibleItems.map(\.id))
@@ -91,6 +91,9 @@ final class VideoCleanUpModelTests: XCTestCase {
         XCTAssertEqual(ids(.maybe, .takes), ["takeC"])
         XCTAssertEqual(ids(.maybe, .screenRecordings), ["rec"])
         XCTAssertEqual(ids(.maybe, .longBoring), ["big"])
+        for (kind, filter) in [(VideoKind.likelyTake, VideoFilter.takes), (.veryShort, .accidental), (.poorPoster, .accidental)] {
+            XCTAssertTrue(filter.matches(sug(m.visibleItems.first?.asset ?? m.largest[0], keeper: nil, kind: kind, ticked: false)))
+        }
         XCTAssertEqual(m.count(.maybe, .all), 3)
         XCTAssertEqual(m.count(.toDelete, .duplicates), 1)
     }

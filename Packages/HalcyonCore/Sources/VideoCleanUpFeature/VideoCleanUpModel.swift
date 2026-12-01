@@ -15,7 +15,7 @@ public enum VideoFilter: Sendable, CaseIterable {
         switch self {
         case .all: "All"
         case .duplicates: "Duplicates"
-        case .accidental: "Accidental"
+        case .accidental: "Short & accidental"
         case .takes: "Takes"
         case .screenRecordings: "Screen recordings"
         case .longBoring: "Long & boring"
@@ -27,8 +27,8 @@ public enum VideoFilter: Sendable, CaseIterable {
         guard case .video(let kind) = s.kind else { return false }
         switch kind {
         case .exactDuplicate: return self == .duplicates
-        case .accidental: return self == .accidental
-        case .take: return self == .takes
+        case .accidental, .veryShort, .poorPoster: return self == .accidental
+        case .take, .likelyTake: return self == .takes
         case .screenRecording: return self == .screenRecordings
         case .longBoring: return self == .longBoring
         }

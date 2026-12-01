@@ -27,8 +27,13 @@ final class VideoRecommenderTests: XCTestCase {
     }
 
     private func sig(duration: TimeInterval = 10, hash: UInt64 = 1, poster: [Float] = [0, 0],
-                     frames: [VideoFrameSignals] = []) -> VideoSignals {
-        VideoSignals(duration: duration, posterDHash: hash, posterPrint: fp(poster), frames: frames)
+                     frames: [VideoFrameSignals] = [], pq: QualitySignals? = nil) -> VideoSignals {
+        VideoSignals(duration: duration, posterDHash: hash, posterPrint: fp(poster), frames: frames, posterQuality: pq)
+    }
+
+    private func pquality(sharp: Double = 0.01, luma: Double = 0.5, dark: Double = 0) -> QualitySignals {
+        QualitySignals(sharpness: sharp, meanLuma: luma, darkFraction: dark, brightFraction: 0, faceCount: 0,
+                       eyesClosedCount: 0)
     }
 
     private func moving(_ base: Float = 0) -> [VideoFrameSignals] {
@@ -76,7 +81,8 @@ final class VideoRecommenderTests: XCTestCase {
                         "b": sig(duration: 2, hash: 2, poster: [2, 2], frames: darkFace),
                         "c": sig(duration: 2, hash: 3, poster: [3, 3], frames: dark)])
         let byID = Dictionary(uniqueKeysWithValues: r.suggestions.map { ($0.id, $0) })
-        XCTAssertNil(byID["b"])
+        XCTAssertEqual(byID["b"]?.kind, .video(.veryShort))  // faces: not accidental, still a very short Maybe
+        XCTAssertEqual(byID["b"]?.startsTicked, false)
         XCTAssertEqual(byID["a"]?.startsTicked, true)
         XCTAssertEqual(byID["a"]?.reason, "Looks like an accidental recording")
         XCTAssertEqual(byID["c"]?.startsTicked, false)
@@ -157,9 +163,10 @@ final class VideoRecommenderTests: XCTestCase {
     }
 
     func test_unknownSize_neverDuplicate() {
-        let r = run([asset("a", size: nil), asset("b", at: 0.5, size: nil)], ["a": sig(), "b": sig()])
+        let far = sig(hash: 99, poster: [50, 50])
+        let r = run([asset("a", size: nil), asset("b", at: 0.5, size: nil)], ["a": sig(), "b": far])
         XCTAssertTrue(r.suggestions.isEmpty)
-        let r2 = run([asset("a", size: 5), asset("b", at: 0.5, size: nil)], ["a": sig(), "b": sig()])
+        let r2 = run([asset("a", size: 5), asset("b", at: 0.5, size: nil)], ["a": sig(), "b": far])
         XCTAssertTrue(r2.suggestions.isEmpty)
     }
 
@@ -173,5 +180,108 @@ final class VideoRecommenderTests: XCTestCase {
         XCTAssertEqual(r2.suggestions.first?.keeperID, "a")
         XCTAssertEqual(r2.suggestions.first?.reason, "Looks like an exact duplicate (not checked inside) · in an album")
         XCTAssertEqual(r2.suggestions.first?.startsTicked, false)
+    }
+
+    // MARK: - Tuning (2026-12-01)
+
+    func test_thresholds_tuned() {
+        XCTAssertEqual(VideoThresholds.accidentalMaxDuration, 5)
+        XCTAssertEqual(VideoThresholds.longMinDuration, 30)
+        XCTAssertEqual(VideoThresholds.boringChange, 0.22)
+        XCTAssertEqual(VideoThresholds.boringBadFrameRatio, 0.6)
+        XCTAssertEqual(VideoThresholds.takesWindow, 900)
+        XCTAssertEqual(VideoThresholds.takeMatchDistance, 0.42)
+        XCTAssertEqual(VideoThresholds.framesLong, 4)
+        XCTAssertEqual(VideoThresholds.framesShort, 4)
+        XCTAssertEqual(VideoThresholds.timeout, 15)
+        XCTAssertEqual(VideoThresholds.maxConcurrentSampling, 3)
+        XCTAssertEqual(VideoThresholds.takePosterGate, 0.5)
+    }
+
+    func test_takesWindow_900() {
+        let v = [asset("a"), asset("b", at: 899)]
+        let r = run(v, ["a": takeSignals(0.9, hash: 10), "b": takeSignals(0.1, hash: 11)])
+        XCTAssertEqual(r.suggestions.count, 1)
+        let r2 = run([asset("a"), asset("b", at: 901)], ["a": takeSignals(0.9, hash: 10), "b": takeSignals(0.1, hash: 11)])
+        XCTAssertTrue(r2.suggestions.isEmpty)
+    }
+
+    func test_veryShort_maybe_upTo5s_notWhenAccidental() {
+        let r = run([asset("a", duration: 5), asset("b", at: 5000, duration: 6)],
+                    ["a": sig(duration: 5, hash: 1, poster: [1, 1]), "b": sig(duration: 6, hash: 2, poster: [2, 2])])
+        XCTAssertEqual(r.suggestions.map(\.id), ["a"])
+        XCTAssertEqual(r.suggestions[0].kind, .video(.veryShort))
+        XCTAssertEqual(r.suggestions[0].reason, "Very short clip")
+        XCTAssertFalse(r.suggestions[0].startsTicked)
+        // Accidental (sampled, dark) wins and stays ticked.
+        let dark = (0..<4).map { _ in frame([0, 0], luma: 0.01, dark: 1) }
+        let r2 = run([asset("c", duration: 4)], ["c": sig(duration: 4, frames: dark)])
+        XCTAssertEqual(r2.suggestions.map(\.kind), [.video(.accidental)])
+    }
+
+    func test_poorPoster_darkOrBlurry_unsampledOrSampledUnmatched() {
+        let v = [asset("dark"), asset("blur", at: 5000), asset("ok", at: 10000), asset("sampled", at: 15000)]
+        let r = run(v, ["dark": sig(hash: 1, poster: [1, 1], pq: pquality(luma: 0.01, dark: 1)),
+                        "blur": sig(hash: 2, poster: [2, 2], pq: pquality(sharp: 0.00001)),
+                        "ok": sig(hash: 3, poster: [3, 3], pq: pquality()),
+                        "sampled": sig(hash: 4, poster: [4, 4], frames: moving(), pq: pquality(sharp: 0.00001))])
+        let byID = Dictionary(uniqueKeysWithValues: r.suggestions.map { ($0.id, $0) })
+        XCTAssertEqual(byID["dark"]?.reason, "Looks dark")
+        XCTAssertEqual(byID["blur"]?.reason, "Looks blurry")
+        XCTAssertNil(byID["ok"])
+        XCTAssertEqual(byID["sampled"]?.kind, .video(.poorPoster))
+        XCTAssertTrue(r.suggestions.allSatisfy { !$0.startsTicked && $0.kind == .video(.poorPoster) })
+    }
+
+    func test_likelyTake_groupKeepsBestByPosterSharpness() {
+        let v = [asset("a"), asset("b", at: 100), asset("c", at: 200), asset("far", at: 5000)]
+        let r = run(v, ["a": sig(hash: 1, poster: [0, 0], pq: pquality(sharp: 0.1)),
+                        "b": sig(hash: 2, poster: [0.1, 0], pq: pquality(sharp: 0.9)),
+                        "c": sig(hash: 3, poster: [0.2, 0], pq: pquality(sharp: 0.5)),
+                        "far": sig(hash: 4, poster: [0, 0], pq: pquality())])
+        XCTAssertEqual(Set(r.suggestions.map(\.id)), ["a", "c"])
+        XCTAssertTrue(r.suggestions.allSatisfy { $0.keeperID == "b" && !$0.startsTicked && $0.kind == .video(.likelyTake)
+            && $0.reason == "Looks like another take of a video you're keeping" })
+        XCTAssertEqual(r.keepers["b"]?.id, "b")
+    }
+
+    func test_likelyTake_favouriteKeeper_neverSuggested_albumNeverTicked() {
+        let v = [asset("a", fav: true), asset("b", at: 10), asset("c", at: 20, album: true)]
+        let r = run(v, ["a": sig(hash: 1, poster: [0, 0], pq: pquality(sharp: 0.0001)),
+                        "b": sig(hash: 2, poster: [0, 0], pq: pquality(sharp: 0.9)),
+                        "c": sig(hash: 3, poster: [0, 0], pq: pquality(sharp: 0.9))])
+        XCTAssertFalse(r.suggestions.contains { $0.id == "a" })
+        XCTAssertTrue(r.suggestions.allSatisfy { $0.keeperID == "a" && !$0.startsTicked })
+        XCTAssertEqual(r.suggestions.first { $0.id == "c" }?.reason,
+                       "Looks like another take of a video you're keeping · in an album")
+    }
+
+    func test_likelyTake_posterDistanceAbove03_notGrouped() {
+        let r = run([asset("a"), asset("b", at: 10)],
+                    ["a": sig(hash: 1, poster: [0, 0], pq: pquality()), "b": sig(hash: 2, poster: [0.31, 0], pq: pquality())])
+        XCTAssertTrue(r.suggestions.isEmpty)
+    }
+
+    func test_newKinds_favouritesNeverSuggested_neverTicked() {
+        let dark = pquality(luma: 0.01, dark: 1)
+        let r = run([asset("f1", fav: true, duration: 3), asset("f2", at: 5000, fav: true), asset("n", at: 9000, duration: 2)],
+                    ["f1": sig(duration: 3, hash: 1, poster: [1, 1], pq: dark), "f2": sig(hash: 2, poster: [2, 2], pq: dark),
+                     "n": sig(duration: 2, hash: 3, poster: [3, 3], pq: dark)])
+        XCTAssertEqual(r.suggestions.map(\.id), ["n"])
+        XCTAssertEqual(r.suggestions[0].kind, .video(.veryShort))
+        XCTAssertFalse(r.suggestions[0].startsTicked)
+        let all = run([asset("a", album: true, duration: 2), asset("b", at: 3000, album: true)],
+                      ["a": sig(duration: 2, hash: 1, poster: [1, 1]), "b": sig(hash: 2, poster: [2, 2], pq: dark)])
+        XCTAssertFalse(all.suggestions.isEmpty)
+        XCTAssertTrue(all.suggestions.allSatisfy { !$0.startsTicked })
+    }
+
+    func test_ruleOrder_longBoringBeforeLikelyTake_andTakeBeforeLikelyTake() {
+        let still = (0..<4).map { _ in frame([0, 0]) }
+        let r = run([asset("a", duration: 90), asset("b", at: 10, duration: 90)],
+                    ["a": sig(duration: 90, hash: 1, poster: [0, 0], frames: still, pq: pquality()),
+                     "b": sig(duration: 90, hash: 2, poster: [0, 0], pq: pquality())])
+        // a is sampled+boring; a and b are grouped as takes? b unsampled so no take; a longBoring.
+        XCTAssertEqual(r.suggestions.first { $0.id == "a" }?.kind, .video(.longBoring))
     }
 }

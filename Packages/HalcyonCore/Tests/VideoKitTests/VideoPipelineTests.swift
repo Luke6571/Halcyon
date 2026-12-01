@@ -95,8 +95,8 @@ final class VideoPipelineTests: XCTestCase {
         XCTAssertEqual(r.signals["a"]?.sampled, false)
     }
 
-    func test_neighbourWithin600s_isSampled() async throws {
-        let a = info("a", at: 0, duration: 10), b = info("b", at: 599, duration: 10), c = info("c", at: 5000, duration: 10)
+    func test_neighbourWithin900s_isSampled() async throws {
+        let a = info("a", at: 0, duration: 10), b = info("b", at: 899, duration: 10), c = info("c", at: 5000, duration: 10)
         let url = try await clip(0.5, seconds: 10)
         let img = FixtureImages.checkerboard()
         let lib = FakePhotoLibrary(assets: [a, b, c], thumbnails: ["a": img, "b": img, "c": img],
@@ -104,6 +104,27 @@ final class VideoPipelineTests: XCTestCase {
         _ = try await pipeline(lib).run(range: range, allowNetwork: true, onProgress: { _ in })
         let reqs = await lib.videoRequests
         XCTAssertEqual(Set(reqs.keys), ["a", "b"])
+    }
+
+    func test_neighbourWithDifferentPoster_isNotSampled() async throws {
+        let a = info("a", at: 0, duration: 10), b = info("b", at: 100, duration: 10)
+        let url = try await clip(0.5, seconds: 10)
+        let lib = FakePhotoLibrary(assets: [a, b],
+                                   thumbnails: ["a": FixtureImages.checkerboard(), "b": FixtureImages.solid(gray: 0.9, size: 64)],
+                                   videos: ["a": url, "b": url])
+        let r = try await pipeline(lib).run(range: range, allowNetwork: true, onProgress: { _ in })
+        let reqs = await lib.videoRequests
+        XCTAssertTrue(reqs.isEmpty)
+        XCTAssertEqual(r.analyzedCount, 2)
+        XCTAssertNotNil(r.signals["a"]?.posterQuality)
+    }
+
+    func test_sampled_usesFourFrames() async throws {
+        let a = info("a", at: 0, duration: 2)
+        let url = try await clip(0.5, seconds: 2)
+        let lib = FakePhotoLibrary(assets: [a], thumbnails: ["a": FixtureImages.checkerboard()], videos: ["a": url])
+        let r = try await pipeline(lib).run(range: range, allowNetwork: true, onProgress: { _ in })
+        XCTAssertEqual(r.signals["a"]?.frames.count, 4)
     }
 
     func test_offline_noTicks_duplicateMaybe() async throws {
@@ -258,7 +279,7 @@ final class VideoPipelineTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(t2), 2)
     }
 
-    func test_sampling_peakConcurrencyAtMostTwo() async throws {
+    func test_sampling_peakConcurrencyAtMostThree() async throws {
         let assets = (0..<5).map { info("v\($0)", at: Double($0), duration: 2) }
         let url = try await clip(0.5, seconds: 2)
         let img = FixtureImages.checkerboard()
@@ -267,7 +288,7 @@ final class VideoPipelineTests: XCTestCase {
         let lib = PeakLibrary(base: base)
         _ = try await pipeline(lib).run(range: range, allowNetwork: true, onProgress: { _ in })
         let peak = await lib.peak
-        XCTAssertEqual(peak, 2)
+        XCTAssertEqual(peak, 3)
         let reqs = await base.videoRequests
         XCTAssertEqual(reqs.count, 5)
     }

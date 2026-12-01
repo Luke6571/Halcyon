@@ -29,6 +29,20 @@ final class VideoAnalyzerTests: XCTestCase {
         XCTAssertTrue(frames.allSatisfy { max($0.width, $0.height) <= 512 })
     }
 
+    func test_analyzer_fourFrames_256px_andPosterQuality() async throws {
+        XCTAssertEqual(VideoAnalyzer.frameMaxPixel, 256)
+        XCTAssertEqual(VideoAnalyzer.frameCount(forDuration: 2), 4)
+        XCTAssertEqual(VideoAnalyzer.frameCount(forDuration: 60), 4)
+        XCTAssertEqual(VideoSignals.revision, 3)
+        let s = try await signals(of: [FixtureImages.checkerboard(size: 640)], seconds: 4)
+        XCTAssertEqual(s.frames.count, 4)
+        XCTAssertNotNil(s.posterQuality)
+        let (asset, _) = try await clip(Array(repeating: FixtureImages.checkerboard(size: 640), count: 16), seconds: 4)
+        let frames = try await FrameSampler().sample(asset, count: 4, maxPixel: VideoAnalyzer.frameMaxPixel).frames
+        XCTAssertEqual(frames.count, 4)
+        XCTAssertTrue(frames.allSatisfy { max($0.width, $0.height) <= 256 })
+    }
+
     func test_sampler_unreadable_empty() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("nope-\(UUID().uuidString).mp4")
         let frames = try await FrameSampler().sample(AVURLAsset(url: url), count: 8, maxPixel: 512).frames

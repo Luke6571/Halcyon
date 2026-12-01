@@ -116,6 +116,9 @@ struct VideoCell: View {
         case .take: return ("film.stack", "Repeated take")
         case .screenRecording: return ("record.circle", "Screen recording")
         case .longBoring: return ("hourglass", "Long and uneventful")
+        case .likelyTake: return ("film.stack", "Looks like another take")
+        case .veryShort: return ("timer", "Very short clip")
+        case .poorPoster: return ("moon.zzz", "Looks dark or blurry")
         }
     }
 

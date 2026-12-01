@@ -8,6 +8,7 @@ public enum ClutterKind: String, Sendable, Hashable, CaseIterable {
 
 public enum VideoKind: String, Sendable, Hashable, CaseIterable {
     case exactDuplicate, accidental, screenRecording, take, longBoring
+    case likelyTake, veryShort, poorPoster
 }
 
 public enum SuggestionKind: Sendable, Hashable {
