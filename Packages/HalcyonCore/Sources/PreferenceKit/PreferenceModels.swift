@@ -11,6 +11,11 @@ public enum PreferenceSources {
     public static let viewerSwap = "viewer-swap"
     public static let cleanupDelete = "cleanup-delete"
     public static let deleteBoth = "delete-both"
+    // Video clean-up labels carry no feature snapshot, so they never reach training; they record the user's choices.
+    public static let videosUntick = "videos-untick"
+    public static let videosKeepAll = "videos-keepall"
+    public static let videosDelete = "videos-delete"
+    public static let videosSwap = "videos-swap"
 
     /// Train answers weigh 1.0; every other (implicit) single-label source weighs 0.5.
     public static func singleWeight(_ source: String) -> Float {

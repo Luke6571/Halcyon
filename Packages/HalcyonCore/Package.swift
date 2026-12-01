@@ -12,6 +12,7 @@ let package = Package(
         .library(name: "Recommender", targets: ["Recommender"]),
         .library(name: "VideoKit", targets: ["VideoKit"]),
         .library(name: "CleanUpFeature", targets: ["CleanUpFeature"]),
+        .library(name: "VideoCleanUpFeature", targets: ["VideoCleanUpFeature"]),
         .library(name: "PreferenceKit", targets: ["PreferenceKit"]),
         .library(name: "TrainFeature", targets: ["TrainFeature"]),
     ],
@@ -32,6 +33,9 @@ let package = Package(
         .target(name: "CleanUpFeature", dependencies: [
             "LibraryKit", "AnalysisKit", "HalcyonStore", "Recommender", "PreferenceKit",
         ]),
+        .target(name: "VideoCleanUpFeature", dependencies: [
+            "VideoKit", "CleanUpFeature", "HalcyonStore", "LibraryKit", "Recommender", "PreferenceKit", "AnalysisKit",
+        ]),
         .target(name: "TrainFeature", dependencies: [
             "CleanUpFeature", "PreferenceKit", "HalcyonStore", "LibraryKit", "AnalysisKit",
         ]),
@@ -48,6 +52,10 @@ let package = Package(
         .testTarget(name: "AnalysisKitTests", dependencies: ["AnalysisKit", "TestSupport"]),
         .testTarget(name: "CleanUpFeatureTests", dependencies: [
             "CleanUpFeature", "LibraryKitTesting", "TestSupport",
+            "LibraryKit", "AnalysisKit", "HalcyonStore", "Recommender", "PreferenceKit",
+        ]),
+        .testTarget(name: "VideoCleanUpFeatureTests", dependencies: [
+            "VideoCleanUpFeature", "CleanUpFeature", "VideoKit", "LibraryKitTesting", "TestSupport",
             "LibraryKit", "AnalysisKit", "HalcyonStore", "Recommender", "PreferenceKit",
         ]),
         .testTarget(name: "PreferenceKitTests", dependencies: [

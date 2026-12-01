@@ -10,6 +10,10 @@ public struct SuggestionGroup: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let keeper: AssetInfo?
     public let suggestions: [Suggestion]
+
+    public init(id: UUID, keeper: AssetInfo?, suggestions: [Suggestion]) {
+        self.id = id; self.keeper = keeper; self.suggestions = suggestions
+    }
 }
 
 public enum ResultsTab: Sendable, Equatable { case toDelete, maybe, kept }
