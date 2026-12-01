@@ -95,6 +95,8 @@ public final class TrainModel {
         self.rng = SplitMix64(seed: seed ?? UInt64.random(in: .min ... .max))
     }
 
+    public func clearNotice() { noticeMessage = nil }
+
     // MARK: Start
 
     public func start() async {

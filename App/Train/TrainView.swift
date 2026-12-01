@@ -1,0 +1,199 @@
+import SwiftUI
+import LibraryKit
+import TrainFeature
+
+struct TrainView: View {
+    let library: any PhotoLibrary
+    @Bindable var model: TrainModel
+    @State private var reviewing = false
+    @State private var offset: CGFloat = 0
+    @State private var leaving = false
+    @FocusState private var focused: Bool
+
+    private static let swipeThreshold: CGFloat = 120
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            if let notice = model.noticeMessage { noticeBanner(notice) }
+            content
+            Divider()
+            footer
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .navigationTitle("Train")
+        .task { await model.start() }
+        .sheet(isPresented: $reviewing) { MarkedReviewSheet(library: library, model: model) }
+        .focusable()
+        .focused($focused)
+        .focusEffectDisabled()
+        .onAppear { focused = true }
+        .onKeyPress(.leftArrow) { act(.left) }
+        .onKeyPress(.rightArrow) { act(.right) }
+        .onKeyPress(characters: ["d", "D"]) { _ in singleOnly(.left) }
+        .onKeyPress(characters: ["k", "K"]) { _ in singleOnly(.right) }
+        .onKeyPress(.space) { act(.skip) }
+        .background {
+            // ⌘Z works while the card has focus.
+            Button("Undo") { Task { await model.undo() } }
+                .keyboardShortcut("z", modifiers: .command)
+                .opacity(0).accessibilityHidden(true)
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Text(model.statusText)
+                .font(.system(.headline, design: .rounded, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            Spacer()
+            if model.markedCount > 0 {
+                Label("\(model.markedCount) marked", systemImage: "trash")
+                    .font(.callout.weight(.medium))
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(.red.opacity(0.15), in: Capsule())
+                    .foregroundStyle(.red)
+            }
+            Button("Delete marked…") { reviewing = true }
+                .disabled(model.markedCount == 0 || model.state == .deleting)
+        }
+        .padding(.horizontal, 20).padding(.vertical, 12)
+    }
+
+    private func noticeBanner(_ text: String) -> some View {
+        HStack {
+            Image(systemName: "info.circle")
+            Text(text)
+            Spacer()
+            Button("OK") { model.clearNotice() }
+        }
+        .font(.callout)
+        .padding(.horizontal, 20).padding(.vertical, 8)
+        .background(.yellow.opacity(0.15))
+    }
+
+    // MARK: Body
+
+    @ViewBuilder private var content: some View {
+        switch model.state {
+        case .loading:
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .modelMissing:
+            ContentUnavailableView("Learning model missing", systemImage: "brain.head.profile",
+                                   description: Text("Learning model missing — run scripts/fetch-models.sh and rebuild."))
+        case .needsAnalysis:
+            ContentUnavailableView("Nothing to train on yet", systemImage: "sparkles",
+                                   description: Text("Run Analyse in Clean Up first — Train learns from photos Halcyon has analysed."))
+        case .deleting:
+            VStack(spacing: 12) {
+                ProgressView()
+                Text("Deleting marked photos…").foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .card(let card):
+            cardView(card)
+                .padding(24)
+                .offset(x: offset)
+                .rotationEffect(.degrees(Double(offset) / 40))
+                .opacity(1 - min(Double(abs(offset)) / 600, 0.5))
+                .gesture(drag(for: card))
+                .id(cardID(card))
+        }
+    }
+
+    @ViewBuilder private func cardView(_ card: TrainCard) -> some View {
+        switch card {
+        case .single(let a):
+            TrainPhoto(library: library, asset: a)
+                .overlay(alignment: .top) { swipeHint(single: true) }
+        case .pair(let l, let r):
+            HStack(spacing: 20) {
+                TrainPhoto(library: library, asset: l, highlighted: offset < -Self.swipeThreshold)
+                TrainPhoto(library: library, asset: r, highlighted: offset > Self.swipeThreshold)
+            }
+        }
+    }
+
+    @ViewBuilder private func swipeHint(single: Bool) -> some View {
+        if abs(offset) > 30 {
+            Text(offset < 0 ? "Remove" : "Keep")
+                .font(.title2.weight(.bold))
+                .padding(.horizontal, 16).padding(.vertical, 6)
+                .background(offset < 0 ? Color.red : Color.green, in: Capsule())
+                .foregroundStyle(.white)
+                .padding(16)
+        }
+    }
+
+    private func cardID(_ card: TrainCard) -> String {
+        switch card {
+        case .single(let a): a.id
+        case .pair(let l, let r): l.id + r.id
+        }
+    }
+
+    // MARK: Footer
+
+    private var footer: some View {
+        HStack {
+            Text(isPair ? "← left is better · → right is better · Space skip"
+                        : "← remove · → keep · Space skip · ⌘Z undo")
+                .font(.callout).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    private var isPair: Bool {
+        if case .card(.pair) = model.state { return true }
+        return false
+    }
+
+    // MARK: Actions
+
+    private enum Answer { case left, right, skip }
+
+    private func singleOnly(_ a: Answer) -> KeyPress.Result {
+        isPair ? .ignored : act(a)
+    }
+
+    private func act(_ a: Answer) -> KeyPress.Result {
+        guard case .card = model.state, !leaving else { return .ignored }
+        perform(a)
+        return .handled
+    }
+
+    private func perform(_ a: Answer) {
+        guard case .card(let card) = model.state, !leaving else { return }
+        leaving = true
+        let exit: CGFloat = a == .left ? -900 : (a == .right ? 900 : 0)
+        withAnimation(.snappy(duration: 0.22)) { offset = exit }
+        Task {
+            switch (a, card) {
+            case (.skip, _): await model.skip()
+            case (.left, .single): await model.answerRemove()
+            case (.right, .single): await model.answerKeep()
+            case (.left, .pair): await model.choose(left: true)
+            case (.right, .pair): await model.choose(left: false)
+            }
+            offset = 0
+            leaving = false
+        }
+    }
+
+    private func drag(for card: TrainCard) -> some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { if !leaving { offset = $0.translation.width } }
+            .onEnded { value in
+                guard !leaving else { return }
+                let dx = value.translation.width
+                if dx < -Self.swipeThreshold { perform(.left) }
+                else if dx > Self.swipeThreshold { perform(.right) }
+                else { withAnimation(.snappy) { offset = 0 } }
+            }
+    }
+}

@@ -23,6 +23,7 @@ targets:
         ENABLE_HARDENED_RUNTIME: YES
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: App/Support/Info.plist
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
     info:
       path: App/Support/Info.plist
       properties:
@@ -30,6 +31,19 @@ targets:
         CFBundleDisplayName: Halcyon
         LSMinimumSystemVersion: "15.0"
         NSPhotoLibraryUsageDescription: Halcyon analyses your library on this Mac to suggest photos you may want to remove. Nothing leaves your Mac.
+    postBuildScripts:
+      - name: Compile learning model (optional)
+        basedOnDependencyAnalysis: false
+        script: |
+          # Models/ is git-ignored (scripts/fetch-models.sh). Without it the app builds and Train shows "Learning model missing".
+          MODEL="${SRCROOT}/Models/MobileCLIP-S2-Image.mlpackage"
+          if [ -d "$MODEL" ]; then
+            DEST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
+            mkdir -p "$DEST"
+            xcrun coremlc compile "$MODEL" "$DEST" --deployment-target "${MACOSX_DEPLOYMENT_TARGET}" --platform macos || exit 1
+          else
+            echo "note: Models/MobileCLIP-S2-Image.mlpackage not found; skipping (run scripts/fetch-models.sh)"
+          fi
     dependencies:
       - package: HalcyonCore
         product: LibraryKit
@@ -41,3 +55,7 @@ targets:
         product: Recommender
       - package: HalcyonCore
         product: CleanUpFeature
+      - package: HalcyonCore
+        product: PreferenceKit
+      - package: HalcyonCore
+        product: TrainFeature

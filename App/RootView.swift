@@ -1,6 +1,7 @@
 import SwiftUI
 import CleanUpFeature
 import LibraryKit
+import TrainFeature
 
 enum SidebarItem: String, CaseIterable, Identifiable {
     case cleanUp = "Clean Up"
@@ -23,6 +24,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
 struct RootView: View {
     let library: any PhotoLibrary
     let cleanUp: CleanUpModel
+    let train: TrainModel
     @AppStorage("downloadPreviews") private var downloadPreviews = true
     @State private var selection: SidebarItem? = .cleanUp
 
@@ -42,7 +44,7 @@ struct RootView: View {
             case .settings:
                 SettingsView(model: cleanUp)
             case .train:
-                Text("Coming soon").foregroundStyle(.secondary)
+                TrainView(library: library, model: train)
             }
         }
         .onChange(of: downloadPreviews, initial: true) { _, on in cleanUp.allowNetworkPreviews = on }

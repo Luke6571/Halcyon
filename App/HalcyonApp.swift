@@ -4,23 +4,45 @@ import AnalysisKit
 import CleanUpFeature
 import HalcyonStore
 import LibraryKit
+import TrainFeature
 
 @main
 struct HalcyonApp: App {
     private let library: any PhotoLibrary
     @State private var model: CleanUpModel
+    @State private var train: TrainModel
 
     init() {
         let library = PhotoKitLibrary()
         let cache = Self.openCache()
-        let pipeline = AnalysisPipeline(library: library, cache: cache, worker: VisionWorker())
+        let embedder = Self.loadEmbedder()
+        let preferences = PreferenceService(cache: cache)
+        preferences.start()
+        let pipeline = AnalysisPipeline(library: library, cache: cache, worker: VisionWorker(embedder: embedder))
         self.library = library
-        _model = State(initialValue: CleanUpModel(library: library, pipeline: pipeline, cache: cache))
+        _model = State(initialValue: CleanUpModel(library: library, pipeline: pipeline, cache: cache,
+                                                  preferences: preferences))
+        _train = State(initialValue: TrainModel(library: library, cache: cache, preferences: preferences,
+                                                embedderID: embedder?.identifier))
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView(library: library, cleanUp: model)
+            RootView(library: library, cleanUp: model, train: train)
+        }
+    }
+
+    private static func loadEmbedder() -> MobileCLIPEmbedder? {
+        let log = Logger(subsystem: "com.halcyon.app", category: "embedder")
+        guard let url = Bundle.main.url(forResource: "MobileCLIP-S2-Image", withExtension: "mlmodelc") else {
+            log.error("MobileCLIP model missing from the app bundle; Train is disabled")
+            return nil
+        }
+        do {
+            return try MobileCLIPEmbedder(compiledModelURL: url)
+        } catch {
+            log.error("Loading MobileCLIP failed: \(error.localizedDescription)")
+            return nil
         }
     }
 

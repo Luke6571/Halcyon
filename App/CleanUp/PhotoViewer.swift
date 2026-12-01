@@ -103,12 +103,17 @@ struct PhotoViewer: View {
         return .handled
     }
 
+    private func learnedSuffix(_ id: String) -> String {
+        guard let p = model.learnedScore(for: id) else { return model.learnedScoreAvailable ? " · Learned –" : "" }
+        return " · Learned \(p.formatted(.percent.precision(.fractionLength(0)))) remove"
+    }
+
     private func qualityLine(_ id: String) -> String {
         guard let q = model.quality(for: id) else { return "No quality data" }
         let aesthetics = q.aesthetics.map { $0.formatted(.number.precision(.fractionLength(2))) } ?? "–"
         return "Sharpness \(q.sharpness.formatted(.number.precision(.fractionLength(4)))) · Quality \(aesthetics) · "
             + "Brightness \(q.meanLuma.formatted(.percent.precision(.fractionLength(0)))) · "
-            + "Faces \(q.faceCount) · Eyes closed \(q.eyesClosedCount)"
+            + "Faces \(q.faceCount) · Eyes closed \(q.eyesClosedCount)" + learnedSuffix(id)
     }
 
     private func pane(title: String, id: String, asset: AssetInfo, reason: String?) -> some View {

@@ -24,6 +24,7 @@ struct CleanUpView: View {
             case .results, .deleting:
                 VStack(spacing: 0) {
                     if let notice = model.noticeMessage { noticeBanner(notice) }
+                    if model.learnedSinceAnalysis { learnedNote }
                     if model.suggestions.isEmpty { emptyState } else { results }
                 }
             }
@@ -219,6 +220,17 @@ struct CleanUpView: View {
         .font(.callout)
         .padding(.horizontal, 20).padding(.vertical, 8)
         .background(.yellow.opacity(0.15))
+    }
+
+    private var learnedNote: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "brain.head.profile")
+            Text("Halcyon learned from your answers — Analyse again to use it")
+            Spacer()
+        }
+        .font(.callout)
+        .padding(.horizontal, 20).padding(.vertical, 8)
+        .background(.tint.opacity(0.12))
     }
 
     private var emptyState: some View {
