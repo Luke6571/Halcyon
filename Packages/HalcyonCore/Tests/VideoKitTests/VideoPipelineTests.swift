@@ -34,6 +34,33 @@ private actor StallingLibrary: PhotoLibrary {
     func delete(ids: [String]) async throws -> Set<String> { [] }
 }
 
+/// Delegates to a fake but records the peak number of concurrent `lowQualityVideo` calls.
+private actor PeakLibrary: PhotoLibrary {
+    let base: FakePhotoLibrary
+    private var inFlight = 0
+    private(set) var peak = 0
+    init(base: FakePhotoLibrary) { self.base = base }
+    nonisolated func authorizationStatus() -> AuthStatus { .authorized }
+    func requestAuthorization() async -> AuthStatus { .authorized }
+    func assets(in range: DateRange, mediaTypes: Set<MediaType>) async throws -> [AssetInfo] {
+        try await base.assets(in: range, mediaTypes: mediaTypes)
+    }
+    func assets(withIDs ids: [String]) async throws -> [AssetInfo] { try await base.assets(withIDs: ids) }
+    func thumbnail(for id: String, maxPixel: Int, allowNetwork: Bool) async throws -> CGImage? {
+        try await base.thumbnail(for: id, maxPixel: maxPixel, allowNetwork: allowNetwork)
+    }
+    func originalSHA256(for id: String) async throws -> Data { try await base.originalSHA256(for: id) }
+    func lowQualityVideo(for id: String, allowNetwork: Bool, timeout: TimeInterval) async throws -> sending AVAsset? {
+        inFlight += 1
+        peak = max(peak, inFlight)
+        defer { inFlight -= 1 }
+        try await Task.sleep(for: .milliseconds(150))
+        return try await base.lowQualityVideo(for: id, allowNetwork: allowNetwork, timeout: timeout)
+    }
+    func playerItem(for id: String) async throws -> sending AVPlayerItem { throw LibraryError.unavailable(id: id) }
+    func delete(ids: [String]) async throws -> Set<String> { [] }
+}
+
 final class VideoPipelineTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_700_000_000)
     private var range: DateRange { DateRange(start: t0.addingTimeInterval(-100_000), end: t0.addingTimeInterval(100_000)) }
@@ -175,8 +202,48 @@ final class VideoPipelineTests: XCTestCase {
         // A following run is not blocked by the cancelled one.
         let again = Task { try await p.run(range: range, allowNetwork: true, onProgress: { _ in }) }
         try await Task.sleep(for: .milliseconds(200))
+        let t2 = Date()
         again.cancel()
-        _ = try? await again.value
+        do {
+            _ = try await again.value
+            XCTFail("expected cancellation")
+        } catch is CancellationError {}
+        XCTAssertLessThan(Date().timeIntervalSince(t2), 2)
+    }
+
+    func test_sampling_peakConcurrencyAtMostTwo() async throws {
+        let assets = (0..<5).map { info("v\($0)", at: Double($0), duration: 2) }
+        let url = try await clip(0.5, seconds: 2)
+        let img = FixtureImages.checkerboard()
+        let base = FakePhotoLibrary(assets: assets, thumbnails: Dictionary(uniqueKeysWithValues: assets.map { ($0.id, img) }),
+                                    videos: Dictionary(uniqueKeysWithValues: assets.map { ($0.id, url) }))
+        let lib = PeakLibrary(base: base)
+        _ = try await pipeline(lib).run(range: range, allowNetwork: true, onProgress: { _ in })
+        let peak = await lib.peak
+        XCTAssertEqual(peak, 2)
+        let reqs = await base.videoRequests
+        XCTAssertEqual(reqs.count, 5)
+    }
+
+    func test_nilDuration_darkLongClip_neverTicked() async throws {
+        // Unknown in Photos, 20 s in the file: the measured length keeps it from being "accidental".
+        let nilInfo = AssetInfo(id: "n", creationDate: t0, modificationDate: nil, mediaType: .video, pixelWidth: 64,
+                                pixelHeight: 64, fileSize: 10, isFavorite: false, isScreenshot: false,
+                                isInUserAlbum: false, hasAdjustments: false, duration: nil)
+        let other = info("o", at: 60, duration: 10)
+        let url = try await clip(0.02, seconds: 20)
+        let dark = FixtureImages.solid(gray: 0.02, size: 64)
+        let lib = FakePhotoLibrary(assets: [nilInfo, other], thumbnails: ["n": dark, "o": dark], videos: ["n": url, "o": url])
+        let r = try await pipeline(lib).run(range: range, allowNetwork: true, onProgress: { _ in })
+        XCTAssertEqual(r.signals["n"]?.sampled, true)
+        XCTAssertEqual(try XCTUnwrap(r.signals["n"]).duration, 20, accuracy: 0.5)
+        XCTAssertFalse(r.suggestions.contains { $0.id == "n" && $0.startsTicked })
+        // Offline, unmeasurable: still never ticked, and not a candidate by itself.
+        let alone = FakePhotoLibrary(assets: [nilInfo], thumbnails: ["n": dark], videos: ["n": url])
+        let r2 = try await pipeline(alone).run(range: range, allowNetwork: false, onProgress: { _ in })
+        XCTAssertTrue(r2.suggestions.allSatisfy { !$0.startsTicked })
+        let reqs = await alone.videoRequests
+        XCTAssertTrue(reqs.isEmpty)
     }
 
     func test_largest_sortedNilLast() async throws {

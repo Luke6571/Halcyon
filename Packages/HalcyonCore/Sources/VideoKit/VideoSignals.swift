@@ -35,8 +35,8 @@ public struct VideoSignals: Sendable, Hashable, Codable {
     public var posterPrint: FeaturePrint
     /// Empty when the video was not frame-sampled.
     public var frames: [VideoFrameSignals]
-    /// A frame sample was requested but timed out or was unreadable; `frames` is then empty. Task 4: do not
-    /// cache these as complete (retry later); the cache blob itself is agnostic.
+    /// A frame sample was requested but timed out or was unreadable; `frames` is then empty. VideoPipeline caches
+    /// an unreadable one as poster-only (`sampleUnreadable`), and never caches a timed-out one (retried next run).
     public var sampleIncomplete: Bool
     /// The low-quality copy was fetched but has no readable video (no track, zero duration). Unlike a timeout,
     /// retrying cannot help, so such signals are cached as poster-only.

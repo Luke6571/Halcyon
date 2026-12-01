@@ -38,6 +38,9 @@ public struct VideoAnalysisResult: Sendable {
 public actor VideoPipeline {
     private static let posterMaxPixel = 512
     private static let posterConcurrency = 4
+    /// Stand-in duration for a video whose length is unknown (nil in Photos and not measurable). It sits between
+    /// the accidental (<= 3 s) and long (>= 60 s) thresholds, so neither rule can match it.
+    static let unknownDuration: TimeInterval = 30
 
     private let library: any PhotoLibrary
     private let cache: AnalysisCache
@@ -153,7 +156,8 @@ public actor VideoPipeline {
     static func candidateIDs(_ videos: [AssetInfo]) -> Set<String> {
         var out = Set<String>()
         for v in videos {
-            let d = v.duration ?? 0
+            // An unknown duration is not a candidate on its own (only a neighbour can make it one).
+            guard let d = v.duration else { continue }
             if d <= VideoThresholds.accidentalMaxDuration || d >= VideoThresholds.longMinDuration { out.insert(v.id) }
         }
         let dated = videos.compactMap { v in v.creationDate.map { (v.id, $0) } }.sorted { $0.1 < $1.1 }
@@ -186,9 +190,9 @@ public actor VideoPipeline {
     }
 
     private static func analyse(_ analyzer: VideoAnalyzer, poster: CGImage, asset: AVAsset?, info: AssetInfo,
-                                sample: Bool, timeout: TimeInterval) async throws -> VideoSignals? {
+                                duration: TimeInterval? = nil, sample: Bool, timeout: TimeInterval) async throws -> VideoSignals? {
         do {
-            return try await analyzer.analyse(poster: poster, asset: asset, duration: info.duration ?? 0,
+            return try await analyzer.analyse(poster: poster, asset: asset, duration: duration ?? info.duration ?? unknownDuration,
                                               sample: sample, timeout: timeout)
         } catch is CancellationError {
             throw CancellationError()
@@ -218,8 +222,18 @@ public actor VideoPipeline {
             let s = try await analyse(analyzer, poster: poster, asset: nil, info: info, sample: false, timeout: timeout)
             return Outcome(signals: s, notChecked: true)
         }
-        guard var s = try await analyse(analyzer, poster: poster, asset: asset, info: info, sample: true, timeout: timeout)
-        else { return Outcome(signals: nil, notChecked: true) }
+        // A nil duration is read from the fetched copy; if that fails too, the stand-in keeps duration rules off.
+        var measured: TimeInterval?
+        if info.duration == nil, let d = try? await asset.load(.duration).seconds, d.isFinite, d > 0 { measured = d }
+        try Task.checkCancellation()
+        guard var s = try await analyse(analyzer, poster: poster, asset: asset, info: info, duration: measured,
+                                        sample: true, timeout: timeout)
+        else {
+            // The sample failed outright: fall back to poster-only signals (uncached, retried next run).
+            let fallback = try await analyse(analyzer, poster: poster, asset: nil, info: info, duration: measured,
+                                             sample: false, timeout: timeout)
+            return Outcome(signals: fallback, notChecked: true)
+        }
         if s.sampled {
             try? await cache.upsertVideoAsync(assetID: info.id, modificationDate: info.modificationDate, s)
             return Outcome(signals: s)
