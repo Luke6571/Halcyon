@@ -59,6 +59,7 @@ struct SuggestionCell: View {
     private var kindSymbol: (name: String, label: String)? {
         switch suggestion.kind {
         case .exactDuplicate, .nearDuplicate: return nil
+        case .video: return ("video", "Video")
         case .learned: return ("brain.head.profile", "Learned from your answers")
         case .clutter(let kind): return clutterSymbol(kind)
         }

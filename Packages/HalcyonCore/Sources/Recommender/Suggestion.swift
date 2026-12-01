@@ -6,8 +6,12 @@ public enum ClutterKind: String, Sendable, Hashable, CaseIterable {
     case screen, receipt, document, note, ticketSign, savedImage, food, plainSurface, scenery
 }
 
+public enum VideoKind: String, Sendable, Hashable, CaseIterable {
+    case exactDuplicate, accidental, screenRecording, take, longBoring
+}
+
 public enum SuggestionKind: Sendable, Hashable {
-    case exactDuplicate, nearDuplicate, clutter(ClutterKind), learned
+    case exactDuplicate, nearDuplicate, clutter(ClutterKind), learned, video(VideoKind)
 }
 
 public struct Suggestion: Sendable, Hashable, Identifiable {

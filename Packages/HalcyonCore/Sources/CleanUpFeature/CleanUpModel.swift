@@ -37,6 +37,7 @@ extension ResultsFilter {
         switch s.kind {
         case .exactDuplicate, .nearDuplicate: return self == .all || self == .duplicates
         case .learned: return self == .all || self == .learned
+        case .video: return self == .all
         case .clutter(let k):
             if self == .all { return true }
             switch k {
@@ -551,7 +552,7 @@ public final class CleanUpModel {
                 continue
             }
             switch s.kind {
-            case .clutter, .learned:
+            case .clutter, .learned, .video:
                 recordLabel(s.id, isRemove: true, source: PreferenceSources.cleanupDelete, features: snapshots[s.id])
             case .exactDuplicate, .nearDuplicate:
                 guard let keeperID = s.keeperID, !deleted.contains(keeperID) else { continue }

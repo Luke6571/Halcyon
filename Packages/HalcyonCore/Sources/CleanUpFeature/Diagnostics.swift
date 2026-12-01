@@ -42,6 +42,7 @@ extension CleanUpModel {
         case .nearDuplicate: "nearDuplicate"
         case .clutter(let c): "clutter:\(c.rawValue)"
         case .learned: "learned"
+        case .video(let v): "video:\(v.rawValue)"
         }
     }
 
