@@ -12,7 +12,10 @@ targets:
   Halcyon:
     type: application
     platform: macOS
-    sources: [App]
+    sources:
+      - App
+      - path: Resources/semantic-prompts.json
+        buildPhase: resources
     configFiles:
       Debug: Config/Signing.xcconfig
       Release: Config/Signing.xcconfig

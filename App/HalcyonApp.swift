@@ -4,6 +4,7 @@ import AnalysisKit
 import CleanUpFeature
 import HalcyonStore
 import LibraryKit
+import Recommender
 import TrainFeature
 
 @main
@@ -18,7 +19,8 @@ struct HalcyonApp: App {
         let embedder = Self.loadEmbedder()
         let preferences = PreferenceService(cache: cache)
         preferences.start()
-        let pipeline = AnalysisPipeline(library: library, cache: cache, worker: VisionWorker(embedder: embedder))
+        let pipeline = AnalysisPipeline(library: library, cache: cache, worker: VisionWorker(embedder: embedder),
+                                          semantic: Self.loadSemanticClassifier(embedderID: embedder?.identifier))
         self.library = library
         _model = State(initialValue: CleanUpModel(library: library, pipeline: pipeline, cache: cache,
                                                   preferences: preferences))
@@ -44,6 +46,20 @@ struct HalcyonApp: App {
             log.error("Loading MobileCLIP failed: \(error.localizedDescription)")
             return nil
         }
+    }
+
+    private static func loadSemanticClassifier(embedderID: String?) -> SemanticClassifier? {
+        let log = Logger(subsystem: "com.halcyon.app", category: "semantic")
+        guard let url = Bundle.main.url(forResource: "semantic-prompts", withExtension: "json"),
+              let prompts = SemanticPrompts.load(from: url) else {
+            log.error("semantic-prompts.json missing or unreadable; semantic categories are disabled")
+            return nil
+        }
+        guard let classifier = SemanticClassifier(prompts: prompts, embedderID: embedderID) else {
+            log.error("Semantic prompts do not match the embedder; semantic categories are disabled")
+            return nil
+        }
+        return classifier
     }
 
     private static func openCache() -> AnalysisCache {
