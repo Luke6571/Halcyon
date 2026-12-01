@@ -1,3 +1,4 @@
+@preconcurrency import AVFoundation
 import CoreGraphics
 import CryptoKit
 import Foundation
@@ -12,10 +13,13 @@ public actor FakePhotoLibrary: PhotoLibrary {
     private let originals: [String: Data]
     private let deleteBehavior: FakeDeleteBehavior
     private let authStatus: AuthStatus
+    private let videos: [String: URL]
+    private let iCloudOnlyVideos: Set<String>
 
     public private(set) var thumbnailRequests: [String: Int] = [:]
     /// Requests that were served (or would need) the network path.
     public private(set) var networkThumbnailRequests: [String: Int] = [:]
+    public private(set) var videoRequests: [String: Int] = [:]
     public private(set) var originalRequests: [String: Int] = [:]
     /// The ids passed to each `delete(ids:)` call, in order.
     public private(set) var deleteRequests: [[String]] = []
@@ -30,7 +34,9 @@ public actor FakePhotoLibrary: PhotoLibrary {
         networkOnlyThumbnails: [String: CGImage] = [:],
         originals: [String: Data] = [:],
         deleteBehavior: FakeDeleteBehavior = .succeed,
-        authStatus: AuthStatus = .authorized
+        authStatus: AuthStatus = .authorized,
+        videos: [String: URL] = [:],
+        iCloudOnlyVideos: Set<String> = []
     ) {
         self.store = assets
         self.thumbnails = thumbnails
@@ -38,6 +44,8 @@ public actor FakePhotoLibrary: PhotoLibrary {
         self.originals = originals
         self.deleteBehavior = deleteBehavior
         self.authStatus = authStatus
+        self.videos = videos
+        self.iCloudOnlyVideos = iCloudOnlyVideos
     }
 
     public nonisolated func authorizationStatus() -> AuthStatus { authStatus }
@@ -75,6 +83,18 @@ public actor FakePhotoLibrary: PhotoLibrary {
         guard allowNetwork else { return nil }
         networkThumbnailRequests[id, default: 0] += 1
         return networkOnlyThumbnails[id]
+    }
+
+    public func lowQualityVideo(for id: String, allowNetwork: Bool, timeout: TimeInterval) async throws -> sending AVAsset? {
+        videoRequests[id, default: 0] += 1
+        guard let url = videos[id] else { return nil }
+        guard allowNetwork || !iCloudOnlyVideos.contains(id) else { return nil }
+        return AVURLAsset(url: url)
+    }
+
+    public func playerItem(for id: String) async throws -> sending AVPlayerItem {
+        guard let url = videos[id] else { throw LibraryError.unavailable(id: id) }
+        return AVPlayerItem(url: url)
     }
 
     public func originalSHA256(for id: String) async throws -> Data {

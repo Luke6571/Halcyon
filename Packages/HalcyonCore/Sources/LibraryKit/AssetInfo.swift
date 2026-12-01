@@ -15,11 +15,15 @@ public struct AssetInfo: Sendable, Hashable, Identifiable {
     public let isInUserAlbum: Bool
     /// The asset has been edited; `fileSize` and checksums then describe the edited render.
     public let hasAdjustments: Bool
+    /// Video length in seconds; nil for non-videos.
+    public let duration: TimeInterval?
+    public let isScreenRecording: Bool
 
     public init(
         id: String, creationDate: Date?, modificationDate: Date?, mediaType: MediaType,
         pixelWidth: Int, pixelHeight: Int, fileSize: Int64?,
-        isFavorite: Bool, isScreenshot: Bool, isInUserAlbum: Bool, hasAdjustments: Bool
+        isFavorite: Bool, isScreenshot: Bool, isInUserAlbum: Bool, hasAdjustments: Bool,
+        duration: TimeInterval? = nil, isScreenRecording: Bool = false
     ) {
         self.id = id
         self.creationDate = creationDate
@@ -32,5 +36,7 @@ public struct AssetInfo: Sendable, Hashable, Identifiable {
         self.isScreenshot = isScreenshot
         self.isInUserAlbum = isInUserAlbum
         self.hasAdjustments = hasAdjustments
+        self.duration = duration
+        self.isScreenRecording = isScreenRecording
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreGraphics
 import CryptoKit
 import Foundation
@@ -107,7 +108,9 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
             isFavorite: asset.isFavorite,
             isScreenshot: asset.mediaSubtypes.contains(.photoScreenshot),
             isInUserAlbum: inUserAlbum,
-            hasAdjustments: hasAdjustments(types))
+            hasAdjustments: hasAdjustments(types),
+            duration: type == .video ? asset.duration : nil,
+            isScreenRecording: asset.mediaSubtypes.contains(.videoScreenRecording))
     }
 
     /// The resource that holds what the user sees: the edited render when present, else the original.
@@ -220,6 +223,58 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
         }
         defer { timer.cancel() }
         return await operation()
+    }
+
+    public func lowQualityVideo(for id: String, allowNetwork: Bool, timeout: TimeInterval) async throws -> sending AVAsset? {
+        try Task.checkCancellation()
+        guard let asset = fetchAsset(id), asset.mediaType == .video else { return nil }
+        let options = PHVideoRequestOptions()
+        options.deliveryMode = .fastFormat
+        options.isNetworkAccessAllowed = allowNetwork
+        let manager = imageManager
+        let request = VideoRequest { manager.cancelImageRequest($0) }
+        let operation: () async -> UncheckedAVAsset? = {
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { (cont: CheckedContinuation<UncheckedAVAsset?, Never>) in
+                    guard request.attach({ cont.resume(returning: $0.map(UncheckedAVAsset.init)) }) else { return }
+                    let requestID = manager.requestAVAsset(forVideo: asset, options: options) { avAsset, _, info in
+                        let failed = info?[PHImageErrorKey] != nil || (info?[PHImageCancelledKey] as? Bool) == true
+                        request.deliver(failed ? nil : avAsset.map(UncheckedAVAsset.init)?.asset)
+                    }
+                    request.started(requestID)
+                }
+            } onCancel: {
+                request.cancel()
+            }
+        }
+        let result = await Self.race(timeout: timeout, operation: operation, onTimeout: { request.cancel() })
+        try Task.checkCancellation()
+        return result?.asset
+    }
+
+    public func playerItem(for id: String) async throws -> sending AVPlayerItem {
+        try Task.checkCancellation()
+        guard let asset = fetchAsset(id), asset.mediaType == .video else { throw LibraryError.unavailable(id: id) }
+        let options = PHVideoRequestOptions()
+        options.deliveryMode = .highQualityFormat
+        options.isNetworkAccessAllowed = true
+        let manager = imageManager
+        let request = VideoRequest { manager.cancelImageRequest($0) }
+        let item: AVPlayerItem? = await withTaskCancellationHandler {
+            await withCheckedContinuation { (cont: CheckedContinuation<AVPlayerItem?, Never>) in
+                guard request.attachItem({ cont.resume(returning: $0) }) else { return }
+                let requestID = manager.requestPlayerItem(forVideo: asset, options: options) { item, info in
+                    let failed = info?[PHImageErrorKey] != nil || (info?[PHImageCancelledKey] as? Bool) == true
+                    request.deliverItem(failed ? nil : item.map(UncheckedItem.init)?.item)
+                }
+                request.started(requestID)
+            }
+        } onCancel: {
+            request.cancel()
+        }
+        try Task.checkCancellation()
+        guard let item else { throw LibraryError.unavailable(id: id) }
+        return item
     }
 
     public func originalSHA256(for id: String) async throws -> Data {
@@ -378,6 +433,78 @@ final class ImageRequest: @unchecked Sendable {
             return (resume, requestID)
         }
         fn?(nil)
+        if let id { cancelRequest(id) }
+    }
+}
+
+/// PhotoKit hands AVFoundation objects to a @Sendable callback; they are only passed straight through.
+private struct UncheckedAVAsset: @unchecked Sendable { let asset: AVAsset }
+private struct UncheckedItem: @unchecked Sendable { let item: AVPlayerItem }
+
+/// One cancellable PhotoKit video request (asset or player item): single resumption, resumes nil on cancel.
+final class VideoRequest: @unchecked Sendable {
+    private let lock = NSLock()
+    private let cancelRequest: @Sendable (Int32) -> Void
+    private var requestID: Int32?
+    private var resumeAsset: (@Sendable (AVAsset?) -> Void)?
+    private var resumeItem: (@Sendable (AVPlayerItem?) -> Void)?
+    private var cancelled = false
+    private var resumed = false
+
+    init(cancelRequest: @escaping @Sendable (Int32) -> Void) { self.cancelRequest = cancelRequest }
+
+    func attach(_ resume: @escaping @Sendable (AVAsset?) -> Void) -> Bool {
+        let already = lock.withLock { () -> Bool in
+            if cancelled { resumed = true; return true }
+            resumeAsset = resume
+            return false
+        }
+        if already { resume(nil) }
+        return !already
+    }
+
+    func attachItem(_ resume: @escaping @Sendable (AVPlayerItem?) -> Void) -> Bool {
+        let already = lock.withLock { () -> Bool in
+            if cancelled { resumed = true; return true }
+            resumeItem = resume
+            return false
+        }
+        if already { resume(nil) }
+        return !already
+    }
+
+    func deliver(_ asset: AVAsset?) {
+        let fn = lock.withLock { () -> (@Sendable (AVAsset?) -> Void)? in
+            if resumed { return nil }
+            resumed = true
+            return resumeAsset
+        }
+        fn?(asset)
+    }
+
+    func deliverItem(_ item: AVPlayerItem?) {
+        let fn = lock.withLock { () -> (@Sendable (AVPlayerItem?) -> Void)? in
+            if resumed { return nil }
+            resumed = true
+            return resumeItem
+        }
+        fn?(item)
+    }
+
+    func started(_ id: Int32) {
+        let stopNow = lock.withLock { () -> Bool in requestID = id; return cancelled || resumed }
+        if stopNow { cancelRequest(id) }
+    }
+
+    func cancel() {
+        let (a, i, id) = lock.withLock { () -> ((@Sendable (AVAsset?) -> Void)?, (@Sendable (AVPlayerItem?) -> Void)?, Int32?) in
+            cancelled = true
+            if resumed { return (nil, nil, requestID) }
+            resumed = true
+            return (resumeAsset, resumeItem, requestID)
+        }
+        a?(nil)
+        i?(nil)
         if let id { cancelRequest(id) }
     }
 }

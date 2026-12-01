@@ -1,3 +1,4 @@
+@preconcurrency import AVFoundation
 import CoreGraphics
 import Foundation
 
@@ -25,6 +26,11 @@ public protocol PhotoLibrary: Sendable {
     /// SHA-256 of the primary resource, hashed incrementally while streaming.
     /// May download from iCloud; cancelling the task cancels the download.
     func originalSHA256(for id: String) async throws -> Data
+    /// A low-quality video for analysis. nil = unavailable (or iCloud-only without `allowNetwork`, or timed out);
+    /// only cancellation throws.
+    func lowQualityVideo(for id: String, allowNetwork: Bool, timeout: TimeInterval) async throws -> sending AVAsset?
+    /// A full-quality player item for display; may download from iCloud.
+    func playerItem(for id: String) async throws -> sending AVPlayerItem
     /// Returns ids actually deleted; throws `.userCancelled`.
     func delete(ids: [String]) async throws -> Set<String>
 }
@@ -33,4 +39,7 @@ public extension PhotoLibrary {
     func sharpPreview(for id: String, maxPixel: Int, allowNetwork: Bool) async throws -> CGImage? {
         try await thumbnail(for: id, maxPixel: maxPixel, allowNetwork: allowNetwork)
     }
+
+    func lowQualityVideo(for id: String, allowNetwork: Bool, timeout: TimeInterval) async throws -> sending AVAsset? { nil }
+    func playerItem(for id: String) async throws -> sending AVPlayerItem { throw LibraryError.unavailable(id: id) }
 }

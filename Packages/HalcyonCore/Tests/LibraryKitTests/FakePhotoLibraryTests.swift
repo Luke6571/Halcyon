@@ -1,7 +1,9 @@
+@preconcurrency import AVFoundation
 import CryptoKit
 import XCTest
 import LibraryKit
 import LibraryKitTesting
+import TestSupport
 
 final class FakePhotoLibraryTests: XCTestCase {
     private func date(_ month: Int, _ day: Int) -> Date {
@@ -70,5 +72,40 @@ final class FakePhotoLibraryTests: XCTestCase {
             } catch LibraryError.notAuthorized {
             }
         }
+    }
+
+    func test_fake_lowQualityVideo_respectsNetwork() async throws {
+        let url = try await VideoFixtures.solidClip(gray: 0.4, seconds: 1)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let lib = FakePhotoLibrary(videos: ["v": url], iCloudOnlyVideos: ["v"])
+        let offline = try await lib.lowQualityVideo(for: "v", allowNetwork: false, timeout: 5)
+        XCTAssertNil(offline)
+        let online = try await lib.lowQualityVideo(for: "v", allowNetwork: true, timeout: 5)
+        XCTAssertNotNil(online)
+        let missing = try await lib.lowQualityVideo(for: "x", allowNetwork: true, timeout: 5)
+        XCTAssertNil(missing)
+        let n = await lib.videoRequests["v"]
+        XCTAssertEqual(n, 2)
+    }
+
+    func test_fake_playerItem() async throws {
+        let url = try await VideoFixtures.solidClip(gray: 0.4, seconds: 1)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let lib = FakePhotoLibrary(videos: ["v": url])
+        let item = try await lib.playerItem(for: "v")
+        XCTAssertNotNil(item.asset as? AVURLAsset)
+        do { _ = try await lib.playerItem(for: "x"); XCTFail("expected throw") } catch {}
+    }
+
+    func test_assetInfo_defaultsKeepPhotoCallSites() {
+        let a = asset("a", date(1, 1))
+        XCTAssertNil(a.duration)
+        XCTAssertFalse(a.isScreenRecording)
+        let v = AssetInfo(id: "v", creationDate: nil, modificationDate: nil, mediaType: .video,
+                          pixelWidth: 1, pixelHeight: 1, fileSize: nil, isFavorite: false,
+                          isScreenshot: false, isInUserAlbum: false, hasAdjustments: false,
+                          duration: 3.5, isScreenRecording: true)
+        XCTAssertEqual(v.duration, 3.5)
+        XCTAssertTrue(v.isScreenRecording)
     }
 }
