@@ -7,7 +7,6 @@ import VideoCleanUpFeature
 enum SidebarItem: String, CaseIterable, Identifiable {
     case cleanUp = "Clean Up"
     case videos = "Videos"
-    case library = "Library"
     case train = "Train"
     case settings = "Settings"
 
@@ -17,7 +16,6 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         switch self {
         case .cleanUp: "sparkles"
         case .videos: "video"
-        case .library: "photo.on.rectangle"
         case .train: "graduationcap"
         case .settings: "gearshape"
         }
@@ -45,8 +43,6 @@ struct RootView: View {
                 CleanUpView(library: library, model: cleanUp)
             case .videos:
                 VideosView(library: library, model: videos)
-            case .library:
-                LibraryGridView(library: library)
             case .settings:
                 SettingsView(model: cleanUp, videos: videos, library: library)
             case .train:
