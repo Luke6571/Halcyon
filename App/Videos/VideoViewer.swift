@@ -1,5 +1,6 @@
 import SwiftUI
 @preconcurrency import AVFoundation
+import Combine
 import AVKit
 import CleanUpFeature
 import LibraryKit
@@ -163,6 +164,7 @@ struct VideoPlayerPane: View {
             Rectangle().fill(.quaternary)
             if let player {
                 NonFocusablePlayerView(player: player)
+                ClickToPlayOverlay(player: player)
             } else if loading {
                 ProgressView()
             } else if failed {
@@ -219,5 +221,39 @@ private struct NonFocusablePlayerView: NSViewRepresentable {
 
     func updateNSView(_ view: AVPlayerView, context: Context) {
         if view.player !== player { view.player = player }
+    }
+}
+
+/// Click anywhere on the picture to play or pause (the bottom strip is left to the player's own controls),
+/// with a large play symbol shown while paused.
+private struct ClickToPlayOverlay: View {
+    let player: AVPlayer
+    @State private var playing = false
+    private static let controlsHeight: CGFloat = 56
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { playing ? player.pause() : player.play() }
+                .overlay {
+                    if !playing {
+                        Image(systemName: "play.circle.fill")
+                            .font(.system(size: 64))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, Color.black.opacity(0.45))
+                            .shadow(radius: 4)
+                            .allowsHitTesting(false)
+                    }
+                }
+            Color.clear.frame(height: Self.controlsHeight).allowsHitTesting(false)
+        }
+        .onReceive(player.publisher(for: \.timeControlStatus).receive(on: RunLoop.main)) { status in
+            playing = status != .paused
+        }
+        .accessibilityElement()
+        .accessibilityLabel(playing ? "Pause video" : "Play video")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { playing ? player.pause() : player.play() }
     }
 }
