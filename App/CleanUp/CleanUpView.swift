@@ -28,6 +28,7 @@ struct CleanUpView: View {
                     if model.learnedSinceAnalysis { learnedNote }
                     if model.suggestions.isEmpty { emptyState } else { results }
                 }
+                .entrance()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -227,6 +228,7 @@ struct CleanUpView: View {
         let shown = model.filter != .all ? " · \(model.count(.toDelete, model.filter)) shown" : ""
         return Text("\(model.toDeleteItems.count) to delete · \(size) recoverable (estimate)\(shown)\(unavailable)")
             .font(.system(.title2, design: .rounded, weight: .semibold))
+            .rollingNumbers(model.recoverableBytes)
     }
 
     private var bottomBar: some View {
@@ -236,6 +238,7 @@ struct CleanUpView: View {
         return HStack {
             Text("\(selected) of \(total) selected")
                 .foregroundStyle(.secondary)
+                .rollingNumbers(selected)
             Spacer()
             Text("←→↑↓ select · D delete · M maybe · K keep · Space open")
                 .font(.caption)
@@ -298,10 +301,13 @@ private struct ProgressPanel: View {
             if progress.total > 0 {
                 ProgressView(value: Double(progress.processed), total: Double(progress.total))
                     .frame(maxWidth: 360)
+                    .motion(progress.processed)
             } else {
                 ProgressView().frame(maxWidth: 360)
             }
             Text(label).foregroundStyle(.secondary).monospacedDigit()
+                .contentTransition(.opacity)
+                .motion(progress.phase)
         }
         .padding()
     }

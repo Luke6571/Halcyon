@@ -38,6 +38,7 @@ struct VideosView: View {
                     }
                     if model.largest.isEmpty && model.suggestions.isEmpty { emptyState } else { results }
                 }
+                .entrance()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -251,6 +252,7 @@ struct VideosView: View {
         let unchecked = model.notCheckedInside > 0 ? " · \(model.notCheckedInside) not checked inside" : ""
         let shown = model.filter != .all ? " · \(model.count(.toDelete, model.filter)) shown" : ""
         return Text("\(model.toDeleteItems.count) to delete · \(size) recoverable (estimate)\(shown)\(unchecked)")
+            .rollingNumbers(model.recoverableBytes)
             .font(.system(.title2, design: .rounded, weight: .semibold))
             .help(model.notCheckedInside > 0
                   ? "These videos weren't available to look inside (for example, still in iCloud), so only their first frame was used."
@@ -264,6 +266,7 @@ struct VideosView: View {
         return HStack {
             Text("\(selected) of \(total) selected")
                 .foregroundStyle(.secondary)
+                .rollingNumbers(selected)
             Spacer()
             Text("←→↑↓ select · D delete · M maybe · K keep · Space open")
                 .font(.caption)
@@ -310,10 +313,13 @@ private struct VideoProgressPanel: View {
             if progress.total > 0 {
                 ProgressView(value: Double(progress.processed), total: Double(progress.total))
                     .frame(maxWidth: 360)
+                    .motion(progress.processed)
             } else {
                 ProgressView().frame(maxWidth: 360)
             }
             Text(label).foregroundStyle(.secondary).monospacedDigit()
+                .contentTransition(.opacity)
+                .motion(progress.phase)
         }
         .padding()
     }

@@ -29,6 +29,7 @@ struct SegmentBar<Value: Hashable>: View {
                         if let count = segment.count {
                             Text("\(count)")
                                 .monospacedDigit()
+                                .rollingNumbers(count)
                                 .foregroundStyle(isSelected ? .primary : .secondary)
                         }
                     }

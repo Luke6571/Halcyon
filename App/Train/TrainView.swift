@@ -117,6 +117,7 @@ struct TrainView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .card(let card):
             cardView(card)
+                .entrance()
                 .padding(24)
                 .offset(x: offset)
                 .rotationEffect(.degrees(Double(offset) / 40))
