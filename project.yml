@@ -27,11 +27,13 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: App/Support/Info.plist
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: App/Support/Info.plist
       properties:
         CFBundleName: Halcyon
         CFBundleDisplayName: Halcyon
+        CFBundleIconName: AppIcon
         LSMinimumSystemVersion: "15.0"
         NSPhotoLibraryUsageDescription: Halcyon analyses your library on this Mac to suggest photos you may want to remove. Nothing leaves your Mac.
     postBuildScripts:
