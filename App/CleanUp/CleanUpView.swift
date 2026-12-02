@@ -308,6 +308,7 @@ private struct ProgressPanel: View {
 
     private var label: String {
         switch progress.phase {
+        case .readingLibrary: "Reading library…"
         case .fingerprinting:
             progress.total == 0 ? "Fingerprinting…" : "Fingerprinting \(progress.processed) of \(progress.total)…"
         case .checksumming: "Checking exact duplicates…"

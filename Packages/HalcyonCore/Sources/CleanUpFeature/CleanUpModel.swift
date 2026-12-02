@@ -375,7 +375,7 @@ public final class CleanUpModel {
     public func analyse() async {
         if case .analysing = state { return }
         if state == .deleting || state == .needsAccess { return }
-        state = .analysing(AnalysisProgress(processed: 0, total: 0, phase: .fingerprinting))
+        state = .analysing(AnalysisProgress(processed: 0, total: 0, phase: .readingLibrary))
         errorMessage = nil
         noticeMessage = nil
         runID += 1

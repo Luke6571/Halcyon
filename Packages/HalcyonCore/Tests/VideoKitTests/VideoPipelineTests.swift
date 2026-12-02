@@ -95,6 +95,16 @@ final class VideoPipelineTests: XCTestCase {
         XCTAssertEqual(r.signals["a"]?.sampled, false)
     }
 
+    func test_videoRun_reportsReadingLibraryFirst_andTimings() async throws {
+        let a = info("a", at: 0, duration: 10)
+        let lib = FakePhotoLibrary(assets: [a], thumbnails: ["a": FixtureImages.checkerboard()])
+        let first = LockedFirst()
+        let r = try await pipeline(lib).run(range: range, allowNetwork: false, onProgress: { first.set($0.phase) })
+        XCTAssertEqual(first.value, .readingLibrary)
+        XCTAssertEqual(r.timings.map(\.name), ["reading", "poster", "sampling", "grouping"])
+        XCTAssertTrue(r.timings.allSatisfy { $0.seconds >= 0 })
+    }
+
     func test_neighbourWithin900s_isSampled() async throws {
         let a = info("a", at: 0, duration: 10), b = info("b", at: 899, duration: 10), c = info("c", at: 5000, duration: 10)
         let url = try await clip(0.5, seconds: 10)
@@ -392,4 +402,11 @@ private final class PhaseBox: @unchecked Sendable {
     private var items: [VideoProgress.Phase] = []
     func add(_ p: VideoProgress.Phase) { lock.lock(); items.append(p); lock.unlock() }
     var values: [VideoProgress.Phase] { lock.lock(); defer { lock.unlock() }; return items }
+}
+
+private final class LockedFirst: @unchecked Sendable {
+    private let lock = NSLock()
+    private var first: VideoProgress.Phase?
+    var value: VideoProgress.Phase? { lock.withLock { first } }
+    func set(_ p: VideoProgress.Phase) { lock.withLock { if first == nil { first = p } } }
 }

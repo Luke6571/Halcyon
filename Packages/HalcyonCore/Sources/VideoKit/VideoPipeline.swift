@@ -7,7 +7,7 @@ import LibraryKit
 import Recommender
 
 public struct VideoProgress: Sendable, Equatable {
-    public enum Phase: Sendable { case poster, sampling, grouping }
+    public enum Phase: Sendable { case readingLibrary, poster, sampling, grouping }
     public let phase: Phase
     public let processed: Int
     public let total: Int
@@ -30,6 +30,8 @@ public struct VideoAnalysisResult: Sendable {
     /// The run stopped asking for iCloud copies after repeated failures; the rest were treated as poster-only.
     public let stoppedFetchingEarly: Bool
     public var notCheckedInside: Int { notCheckedInsideIDs.count }
+    /// How long each phase took: reading, poster, sampling, grouping.
+    public var timings: [PhaseTiming] = []
 
     public init(suggestions: [Suggestion], keepers: [String: AssetInfo], largest: [AssetInfo],
                 signals: [String: VideoSignals], notCheckedInsideIDs: Set<String>, analyzedCount: Int,
@@ -121,7 +123,10 @@ public actor VideoPipeline {
         range: DateRange, allowNetwork: Bool, onProgress: @Sendable (VideoProgress) -> Void
     ) async throws -> VideoAnalysisResult {
         try Task.checkCancellation()
+        var phaseClock = PhaseClock()
+        onProgress(VideoProgress(phase: .readingLibrary, processed: 0, total: 0))
         let videos = try await library.assets(in: range, mediaTypes: [.video])
+        phaseClock.lap("reading")
         let library = self.library, cache = self.cache, analyzer = self.analyzer
         let timeout = sampleTimeout
         let breaker = FetchBreaker(limit: Self.consecutiveFetchFailureLimit)
@@ -143,6 +148,8 @@ public actor VideoPipeline {
         })
         var posters: [String: VideoSignals] = [:]
         for (info, s, _) in phase1 { if let s { posters[info.id] = s } }
+
+        phaseClock.lap("poster")
 
         // 2. Decide candidates from the posters, then sample them, at most `maxConcurrentSampling` at a time.
         let candidates = Self.candidateIDs(videos, posters: posters)
@@ -177,6 +184,7 @@ public actor VideoPipeline {
             onProgress(VideoProgress(phase: .sampling, processed: sampled, total: toSample.count))
         })
         for (item, outcome) in zip(toSample, phase2) { outcomes[item.0.id] = outcome }
+        phaseClock.lap("sampling")
 
         // 3. Recommend.
         try Task.checkCancellation()
@@ -193,9 +201,12 @@ public actor VideoPipeline {
             }
         }
         onProgress(VideoProgress(phase: .grouping, processed: 1, total: 1))
-        return VideoAnalysisResult(suggestions: suggestions, keepers: keepers, largest: largest, signals: signals,
+        phaseClock.lap("grouping")
+        var result = VideoAnalysisResult(suggestions: suggestions, keepers: keepers, largest: largest, signals: signals,
                                    notCheckedInsideIDs: Set(outcomes.filter { $0.value.notChecked }.keys),
                                    analyzedCount: signals.count, stoppedFetchingEarly: breaker.didSkip)
+        result.timings = phaseClock.timings
+        return result
     }
 
     /// Ids of videos worth looking inside: very short or long, or with a look-alike neighbour: another video

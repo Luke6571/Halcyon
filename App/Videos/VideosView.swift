@@ -320,6 +320,7 @@ private struct VideoProgressPanel: View {
 
     private var label: String {
         switch progress.phase {
+        case .readingLibrary: "Reading library…"
         case .poster:
             progress.total == 0 ? "Finding videos…" : "Checking first frames \(progress.processed) of \(progress.total)…"
         case .sampling:

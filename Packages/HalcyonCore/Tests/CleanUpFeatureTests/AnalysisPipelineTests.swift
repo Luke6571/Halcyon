@@ -282,6 +282,16 @@ final class AnalysisPipelineTests: XCTestCase {
         XCTAssertEqual(all.last?.phase, .grouping)
     }
 
+    func test_run_reportsReadingLibraryFirst_andTimings() async throws {
+        let img = FixtureImages.gradient()
+        let lib = FakePhotoLibrary(assets: [info("a")], thumbnails: ["a": img])
+        let events = Box<[AnalysisProgress]>([])
+        let r = try await pipeline(lib).run(range: range, allowNetworkPreviews: true) { p in events.mutate { $0.append(p) } }
+        XCTAssertEqual(events.get.first?.phase, .readingLibrary)
+        XCTAssertEqual(r.timings.map(\.name), ["reading", "fingerprinting", "checksumming", "grouping"])
+        XCTAssertTrue(r.timings.allSatisfy { $0.seconds >= 0 })
+    }
+
     // MARK: - Embeddings and learned scoring
 
     private func embeddingPipeline(_ lib: FakePhotoLibrary, cache: AnalysisCache, embedder: FakeEmbedder) -> AnalysisPipeline {

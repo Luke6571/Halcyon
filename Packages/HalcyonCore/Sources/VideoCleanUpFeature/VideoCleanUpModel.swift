@@ -312,7 +312,7 @@ public final class VideoCleanUpModel {
     public func analyse() async {
         if case .analysing = state { return }
         if state == .deleting || state == .needsAccess { return }
-        state = .analysing(VideoProgress(phase: .poster, processed: 0, total: 0))
+        state = .analysing(VideoProgress(phase: .readingLibrary, processed: 0, total: 0))
         errorMessage = nil
         noticeMessage = nil
         runID += 1

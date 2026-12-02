@@ -7,7 +7,7 @@ import PreferenceKit
 import Recommender
 
 public struct AnalysisProgress: Sendable, Equatable {
-    public enum Phase: Sendable { case fingerprinting, checksumming, grouping }
+    public enum Phase: Sendable { case readingLibrary, fingerprinting, checksumming, grouping }
     public let processed: Int
     public let total: Int
     public let phase: Phase
@@ -39,6 +39,8 @@ public struct AnalysisResult: Sendable {
     public let preferenceGeneration: Int?
     /// Every asset that was analysed, suggested or not (used by diagnostics export).
     public let analyzedAssets: [AssetInfo]
+    /// How long each phase took: reading, fingerprinting, checksumming, grouping.
+    public var timings: [PhaseTiming] = []
 
     public init(suggestions: [Suggestion], unavailableCount: Int, analyzedCount: Int,
                 keepers: [String: AssetInfo] = [:], quality: [String: QualitySignals] = [:],
@@ -109,7 +111,10 @@ public actor AnalysisPipeline {
         onProgress: @Sendable (AnalysisProgress) -> Void
     ) async throws -> AnalysisResult {
         try Task.checkCancellation()
+        var phaseClock = PhaseClock()
+        onProgress(AnalysisProgress(processed: 0, total: 0, phase: .readingLibrary))
         let assets = try await library.assets(in: range, mediaTypes: [.image])
+        phaseClock.lap("reading")
 
         // 1. Fingerprint (cache first), bounded concurrency.
         let library = self.library, cache = self.cache, worker = self.worker
@@ -135,6 +140,7 @@ public actor AnalysisPipeline {
             featuresByID[a.info.id] = PreferenceFeatures.vector(embedding: e, quality: qualityByID[a.info.id], asset: a.info)
         }
         let unavailable = assets.count - analyzed.count
+        phaseClock.lap("fingerprinting")
 
         // 2. Checksum exact-duplicate candidates only.
         var indexByID: [String: Int] = [:]
@@ -153,6 +159,8 @@ public actor AnalysisPipeline {
         if needChecksum.isEmpty {
             onProgress(AnalysisProgress(processed: 0, total: 0, phase: .checksumming))
         }
+
+        phaseClock.lap("checksumming")
 
         // 3. Group and recommend.
         try Task.checkCancellation()
@@ -223,11 +231,14 @@ public actor AnalysisPipeline {
         let byID = Dictionary(groups.flatMap(\.members).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var keepers: [String: AssetInfo] = [:]
         for s in duplicateSuggestions { if let k = s.keeperID { keepers[k] = byID[k] } }
-        return AnalysisResult(suggestions: suggestions, unavailableCount: unavailable,
+        var result = AnalysisResult(suggestions: suggestions, unavailableCount: unavailable,
                               analyzedCount: analyzed.count, keepers: keepers, quality: qualityByID,
                               embeddings: embeddingByID, features: featuresByID,
                               semantic: semanticByID, habits: habits, preferenceGeneration: preference?.generation,
                               analyzedAssets: analyzed.map(\.info))
+        phaseClock.lap("grouping")
+        result.timings = phaseClock.timings
+        return result
     }
 
     /// The protected keeps for the habit rule: the snapshot's when there is one, else the latest keep labels.

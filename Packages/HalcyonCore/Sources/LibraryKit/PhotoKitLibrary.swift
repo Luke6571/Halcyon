@@ -35,51 +35,73 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
     public func assets(in range: DateRange, mediaTypes: Set<MediaType>) async throws -> [AssetInfo] {
         // Limited access would silently hide most of the library, so it is not enough.
         guard authorizationStatus() == .authorized else { throw LibraryError.notAuthorized }
-        let options = PHFetchOptions()
-        options.predicate = NSPredicate(
-            format: "creationDate >= %@ AND creationDate < %@",
-            range.start as NSDate, range.end as NSDate)
-        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
-        let fetched = PHAsset.fetchAssets(with: options)
-        return try Self.infos(from: fetched, mediaTypes: mediaTypes, albumMembers: try Self.userAlbumMemberIDs())
+        let start = range.start as NSDate, end = range.end as NSDate
+        return try await Self.offPool { flag in
+            let options = PHFetchOptions()
+            options.predicate = NSPredicate(format: "creationDate >= %@ AND creationDate < %@", start, end)
+            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
+            let fetched = PHAsset.fetchAssets(with: options)
+            return try Self.infos(from: fetched, mediaTypes: mediaTypes,
+                                  albumMembers: try Self.userAlbumMemberIDs(flag), flag)
+        }
     }
 
     public func assets(withIDs ids: [String]) async throws -> [AssetInfo] {
         guard authorizationStatus() == .authorized else { throw LibraryError.notAuthorized }
         guard !ids.isEmpty else { return [] }
-        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
-        return try Self.infos(from: fetched, mediaTypes: [.image, .video, .other],
-                              albumMembers: try Self.userAlbumMemberIDs())
+        return try await Self.offPool { flag in
+            let fetched = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+            return try Self.infos(from: fetched, mediaTypes: [.image, .video, .other],
+                                  albumMembers: try Self.userAlbumMemberIDs(flag), flag)
+        }
     }
 
-    /// Maps a fetch result to `AssetInfo`, checking for cancellation between assets.
+    /// Serial queue for listing the library: reading each asset's resources blocks, so it must never run on
+    /// Swift's cooperative thread pool.
+    private static let listingQueue = DispatchQueue(label: "halcyon.library.listing", qos: .userInitiated)
+
+    /// Runs `work` on `listingQueue`. Cancelling the calling task sets the flag that `work` polls.
+    private static func offPool<T: Sendable>(_ work: @escaping @Sendable (CancelFlag) throws -> T) async throws -> T {
+        let flag = CancelFlag()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                listingQueue.async {
+                    continuation.resume(with: Result { try work(flag) })
+                }
+            }
+        } onCancel: {
+            flag.cancel()
+        }
+    }
+
+    /// Maps a fetch result to `AssetInfo`, checking for cancellation every 500 assets.
     private static func infos(
-        from fetched: PHFetchResult<PHAsset>, mediaTypes: Set<MediaType>, albumMembers: Set<String>
+        from fetched: PHFetchResult<PHAsset>, mediaTypes: Set<MediaType>, albumMembers: Set<String>,
+        _ flag: CancelFlag
     ) throws -> [AssetInfo] {
         var result: [AssetInfo] = []
         var cancelled = false
-        fetched.enumerateObjects { asset, _, stop in
-            if Task.isCancelled { cancelled = true; stop.pointee = true; return }
+        fetched.enumerateObjects { asset, index, stop in
+            if index % 500 == 0, flag.isCancelled { cancelled = true; stop.pointee = true; return }
             let type = mediaType(of: asset)
             guard mediaTypes.contains(type) else { return }
             result.append(info(for: asset, type: type, inUserAlbum: albumMembers.contains(asset.localIdentifier)))
         }
-        if cancelled { throw CancellationError() }
+        if cancelled || flag.isCancelled { throw CancellationError() }
         return result
     }
 
     /// Local identifiers of every asset in a user-created album, built once per fetch
     /// instead of one collection query per asset.
-    private static func userAlbumMemberIDs() throws -> Set<String> {
+    private static func userAlbumMemberIDs(_ flag: CancelFlag) throws -> Set<String> {
         var ids = Set<String>()
         var cancelled = false
         let albums = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil)
         albums.enumerateObjects { album, _, stop in
-            PHAsset.fetchAssets(in: album, options: nil).enumerateObjects { asset, _, innerStop in
-                if Task.isCancelled { cancelled = true; innerStop.pointee = true; return }
+            if flag.isCancelled { cancelled = true; stop.pointee = true; return }
+            PHAsset.fetchAssets(in: album, options: nil).enumerateObjects { asset, _, _ in
                 ids.insert(asset.localIdentifier)
             }
-            if cancelled { stop.pointee = true }
         }
         if cancelled { throw CancellationError() }
         return ids
@@ -507,4 +529,12 @@ final class VideoRequest: @unchecked Sendable {
         i?(nil)
         if let id { cancelRequest(id) }
     }
+}
+
+/// Set from a task's cancellation handler; polled by blocking work running on a dispatch queue.
+final class CancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    var isCancelled: Bool { lock.withLock { cancelled } }
+    func cancel() { lock.withLock { cancelled = true } }
 }
