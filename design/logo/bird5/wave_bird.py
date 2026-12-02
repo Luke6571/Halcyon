@@ -65,7 +65,7 @@ def d_of(dense):
         d += f" C{c1[0]:.1f} {c1[1]:.1f} {c2[0]:.1f} {c2[1]:.1f} {p2[0]:.1f} {p2[1]:.1f}"
     return d
 
-def svg(tile=True, mono=None, sw=11, end='#BFE3FF', stops=('#A08BF2', '#6E9BEF', '#2F8CF0'), **kw):
+def svg(tile=True, mono=None, sw=14, end='#BFE3FF', stops=('#A08BF2', '#6E9BEF', '#2F8CF0'), **kw):
     wave, beak, breast = build(**kw)
     d = d_of(wave) + "".join(f" L{x} {y}" for x, y in beak[1:]) + " " + d_of(breast).replace("M", "L", 1)
     ink = mono or "url(#ln)"
@@ -75,7 +75,7 @@ def svg(tile=True, mono=None, sw=11, end='#BFE3FF', stops=('#A08BF2', '#6E9BEF',
 <linearGradient id="bg" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="#1B2D6B"/><stop offset="1" stop-color="#0B1433"/></linearGradient>
 <linearGradient id="ln" gradientUnits="userSpaceOnUse" x1="22" y1="0" x2="238" y2="0"><stop offset="0" stop-color="{stops[0]}"/><stop offset="0.45" stop-color="{stops[1]}"/><stop offset="0.7" stop-color="{stops[2]}"/><stop offset="1" stop-color="{end}"/></linearGradient></defs>
 {bg}<g transform="translate(-2 6)"><path d="{d}" fill="none" stroke="{ink}" stroke-width="{sw}" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="168" cy="105" r="5.2" fill="{mono or ('#E4EEFF' if tile else '#14256A')}"/></g></svg>'''
+<circle cx="168" cy="105" r="6" fill="{mono or ('#E4EEFF' if tile else '#14256A')}"/></g></svg>'''
 
 if __name__ == "__main__":
     open("wave-bird.svg", "w").write(svg())
