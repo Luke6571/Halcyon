@@ -164,7 +164,7 @@ public final class CleanUpModel {
     // MARK: Labels
 
     private func featureSnapshot(_ assetID: String) -> FeatureSnapshot? {
-        features[assetID].map { FeatureSnapshot(version: PreferenceFeatures.version, values: $0) }
+        features[assetID].map { FeatureSnapshot(version: pipeline.featureVersion, values: $0) }
     }
 
     /// Label writes are best-effort: a failure must never block the user's action.

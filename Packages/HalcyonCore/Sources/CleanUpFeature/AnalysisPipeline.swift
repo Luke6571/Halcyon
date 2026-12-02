@@ -69,6 +69,8 @@ public actor AnalysisPipeline {
     private let worker: VisionWorker
     private let semantic: SemanticClassifier?
     private let maxConcurrency: Int
+    /// Feature version of label snapshots made with this pipeline's image model.
+    public nonisolated let featureVersion: Int
     /// Completes when the most recently started run (and every run before it) has fully finished.
     private var current: Task<Void, Never>?
 
@@ -81,6 +83,7 @@ public actor AnalysisPipeline {
         self.worker = worker
         self.semantic = semantic
         self.maxConcurrency = max(1, maxConcurrency)
+        self.featureVersion = PreferenceFeatures.version(forEmbedder: worker.embedderID)
     }
 
     /// Runs are serialized: a run starts only after every earlier run, including cancelled ones,
@@ -196,7 +199,7 @@ public actor AnalysisPipeline {
                 singles = []
             }
             habits = HabitRule.habits(singles.compactMap { sample in
-                guard sample.features.version == PreferenceFeatures.version,
+                guard sample.features.version == featureVersion,
                       sample.features.values.count >= SemanticClassifier.embeddingCount else { return nil }
                 let m = semantic.classify(Array(sample.features.values.prefix(SemanticClassifier.embeddingCount)))
                 return (category: m?.category, isRemove: sample.isRemove)

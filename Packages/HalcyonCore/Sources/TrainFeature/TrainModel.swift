@@ -77,6 +77,8 @@ public final class TrainModel {
     @ObservationIgnored private let cache: AnalysisCache
     @ObservationIgnored private let preferences: PreferenceService
     @ObservationIgnored private let embedderID: String?
+    /// Feature version of the snapshots this model writes (the active image model's).
+    private var featureVersion: Int { PreferenceFeatures.version(forEmbedder: embedderID) }
     @ObservationIgnored private var rng: SplitMix64
 
     @ObservationIgnored private var embeddedIDs: Set<String> = []
@@ -159,7 +161,7 @@ public final class TrainModel {
             for c in candidates {
                 let labelID = try await cache.recordLabelAsync(
                     assetID: c.asset.id, isRemove: remove, source: PreferenceSources.train,
-                    features: FeatureSnapshot(version: PreferenceFeatures.version, values: c.features))
+                    features: FeatureSnapshot(version: featureVersion, values: c.features))
                 var marked = false
                 if remove {
                     let now = live?[c.asset.id]
@@ -200,7 +202,7 @@ public final class TrainModel {
         noticeMessage = nil
         let (w, x) = left ? (current[0], current[1]) : (current[1], current[0])
         let cache = self.cache
-        let version = PreferenceFeatures.version
+        let version = featureVersion
         do {
             try await cache.recordPairAsync(
                 winnerID: w.asset.id, loserID: x.asset.id, source: PreferenceSources.trainPair,
@@ -386,7 +388,7 @@ public final class TrainModel {
         let asset: AssetInfo?
         if let known { asset = known } else { asset = (try? await library.assets(withIDs: [assetID]))?.first }
         guard let asset, let c = await candidate(asset, embedderID: embedderID) else { return nil }
-        return FeatureSnapshot(version: PreferenceFeatures.version, values: c.features)
+        return FeatureSnapshot(version: featureVersion, values: c.features)
     }
 
     public func deleteMarked(_ ids: [String]) async {

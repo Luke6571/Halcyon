@@ -80,9 +80,18 @@ final class TrainModelTests: XCTestCase {
         XCTAssertEqual(samples[0].assetID, a.id)
         XCTAssertTrue(samples[0].isRemove)
         XCTAssertEqual(samples[0].source, "train")
-        XCTAssertEqual(samples[0].features.version, PreferenceFeatures.version)
+        XCTAssertEqual(samples[0].features.version, PreferenceFeatures.version(forEmbedder: embedderID))
         XCTAssertEqual(samples[0].features.values.count, PreferenceFeatures.dimension)
         XCTAssertNotEqual(currentSingle(f.model)?.id, a.id)
+    }
+
+    func test_trainModel_recordsActiveModelVersion() async throws {
+        let f = try await Fixture(assets: spread(3))
+        await f.model.start()
+        await f.model.answerKeep()
+        let s = try await f.cache.trainingSinglesAsync()
+        XCTAssertEqual(s.map(\.features.version), [PreferenceFeatures.version(forEmbedder: embedderID)])
+        XCTAssertNotEqual(PreferenceFeatures.version(forEmbedder: embedderID), 1)
     }
 
     func test_answerKeep_labelsWithoutMark() async throws {
@@ -417,5 +426,5 @@ private func preferenceSnapshot(remove: Bool, _ i: Int) -> FeatureSnapshot {
     var v = [Float](repeating: 0, count: PreferenceFeatures.dimension)
     v[0] = remove ? 1 : -1
     v[1 + i % 20] = 0.1
-    return FeatureSnapshot(version: PreferenceFeatures.version, values: v)
+    return FeatureSnapshot(version: PreferenceFeatures.mobileCLIPVersion, values: v)
 }

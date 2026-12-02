@@ -38,7 +38,7 @@ final class PreferenceKitTests: XCTestCase {
     }
 
     private func snapshot(_ v: [Float]) -> FeatureSnapshot {
-        FeatureSnapshot(version: PreferenceFeatures.version, values: v)
+        FeatureSnapshot(version: PreferenceFeatures.mobileCLIPVersion, values: v)
     }
 
     /// `keep` keeps then `remove` removes, ids increasing from `startID`. With `flip`, that fraction of
@@ -76,7 +76,7 @@ final class PreferenceKitTests: XCTestCase {
     func test_vector_layoutAndMissingQuality() {
         let emb = [Float](repeating: 2, count: 512)
         let v = PreferenceFeatures.vector(embedding: emb, quality: nil, asset: asset(shot: true, adjusted: true))
-        XCTAssertEqual(PreferenceFeatures.version, 1)
+        XCTAssertEqual(PreferenceFeatures.mobileCLIPVersion, 1)
         XCTAssertEqual(v.count, 526)
         XCTAssertEqual(v[0], Float(1.0 / 512.0.squareRoot()), accuracy: 1e-6, "embedding is L2-normalised")
         for i in 512...521 { XCTAssertEqual(v[i], 0, "quality slot \(i) is 0 when quality is missing") }
@@ -168,6 +168,25 @@ final class PreferenceKitTests: XCTestCase {
         let s = PreferenceTrainer.snapshot(singles: good + [staleRemove, shortRemove], pairs: [], latest: [:],
                                            generation: 1)
         XCTAssertEqual(s.status.trainRemove, 4)
+    }
+
+    func test_version_mobileCLIPIsOne_othersStableAndDistinct() {
+        XCTAssertEqual(PreferenceFeatures.version(forEmbedder: "mobileclip-s2-image@3e0a7bf"), 1)
+        XCTAssertEqual(PreferenceFeatures.version(forEmbedder: nil), 1)
+        let other = PreferenceFeatures.version(forEmbedder: "other@1")
+        XCTAssertEqual(other, PreferenceFeatures.version(forEmbedder: "other@1"))
+        XCTAssertGreaterThanOrEqual(other, 1000)
+        XCTAssertNotEqual(PreferenceFeatures.version(forEmbedder: "a"), PreferenceFeatures.version(forEmbedder: "b"))
+    }
+
+    func test_trainer_ignoresSamplesOfOtherVersion() {
+        let mobile = singles(keep: 30, remove: 30)
+        let s = PreferenceTrainer.snapshot(singles: mobile, pairs: [], latest: [:], generation: 1, featureVersion: 2000)
+        XCTAssertNil(s.single)
+        XCTAssertEqual(s.status.trainKeep, 0)
+        XCTAssertEqual(s.status.trainRemove, 0)
+        let same = PreferenceTrainer.snapshot(singles: mobile, pairs: [], latest: [:], generation: 1, featureVersion: 1)
+        XCTAssertNotNil(same.single)
     }
 
     func test_single_learnsDirection() {

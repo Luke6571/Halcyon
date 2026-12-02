@@ -13,7 +13,7 @@ func preferenceVector(remove: Bool, _ i: Int) -> [Float] {
 }
 
 func preferenceSnapshot(remove: Bool, _ i: Int) -> FeatureSnapshot {
-    FeatureSnapshot(version: PreferenceFeatures.version, values: preferenceVector(remove: remove, i))
+    FeatureSnapshot(version: PreferenceFeatures.mobileCLIPVersion, values: preferenceVector(remove: remove, i))
 }
 
 /// Writes `count` keep and `count` remove `train` labels.

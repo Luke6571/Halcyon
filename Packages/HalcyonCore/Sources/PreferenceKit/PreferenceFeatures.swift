@@ -11,8 +11,23 @@ import LibraryKit
 ///   520: eyesClosedCount, 521: faceQuality ?? 0, 522: qualityMissing (when 1, slots 512...521 are 0);
 /// - 523: isScreenshot, 524: hasAdjustments, 525: log2(megapixels + 0.01).
 public enum PreferenceFeatures {
-    /// Bump whenever the layout or any value's definition changes; older snapshots are then ignored.
-    public static let version = 1
+    /// Feature version of snapshots made with the bundled MobileCLIP embedder. Bump whenever the layout or any
+    /// value's definition changes; older snapshots are then ignored.
+    public static let mobileCLIPVersion = 1
+    public static let mobileCLIPID = "mobileclip-s2-image@3e0a7bf"
+
+    /// The feature version for snapshots made with `embedderID`, so learning never mixes two models' vectors.
+    /// MobileCLIP (and nil, for callers without an embedder) is `mobileCLIPVersion`; any other model gets a
+    /// stable value of at least 1000 derived from its identifier (FNV-1a, 32-bit).
+    public static func version(forEmbedder embedderID: String?) -> Int {
+        guard let embedderID, embedderID != mobileCLIPID else { return mobileCLIPVersion }
+        var hash: UInt32 = 2_166_136_261
+        for byte in embedderID.utf8 {
+            hash ^= UInt32(byte)
+            hash = hash &* 16_777_619
+        }
+        return 1000 + Int(hash % 1_000_000_000)
+    }
     public static let embeddingDimension = 512
     public static let dimension = 526
 
@@ -46,8 +61,8 @@ public enum PreferenceFeatures {
         return out
     }
 
-    /// True when a stored snapshot can be used with the current models.
-    static func isUsable(version: Int, values: [Float]) -> Bool {
-        version == Self.version && values.count == dimension
+    /// True when a stored snapshot can be used with models of feature version `expected`.
+    static func isUsable(version: Int, values: [Float], expected: Int) -> Bool {
+        version == expected && values.count == dimension
     }
 }

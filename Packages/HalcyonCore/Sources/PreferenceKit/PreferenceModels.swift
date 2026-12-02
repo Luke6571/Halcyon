@@ -48,7 +48,9 @@ public enum PreferenceThresholds {
 }
 
 private extension FeatureSnapshot {
-    var isUsable: Bool { PreferenceFeatures.isUsable(version: version, values: values) }
+    func isUsable(_ expected: Int) -> Bool {
+        PreferenceFeatures.isUsable(version: version, values: values, expected: expected)
+    }
 }
 
 // MARK: - Single model
@@ -75,8 +77,9 @@ public struct SingleModel: Sendable {
 
     /// Trains on every usable sample (weighted by source). Nil unless there are at least 5 keeps and
     /// 5 removes; samples with a stale feature version or wrong dimension are ignored.
-    public static func train(_ samples: [SingleSample]) -> SingleModel? {
-        let usable = samples.filter { $0.features.isUsable }
+    public static func train(_ samples: [SingleSample],
+                             featureVersion: Int = PreferenceFeatures.mobileCLIPVersion) -> SingleModel? {
+        let usable = samples.filter { $0.features.isUsable(featureVersion) }
         let removes = usable.count(where: \.isRemove)
         let keeps = usable.count - removes
         guard keeps >= PreferenceThresholds.minSinglePerClass,
@@ -121,8 +124,9 @@ public struct PairModel: Sendable {
 
     /// Trains on (winner − loser → 1) and the mirrored (loser − winner → 0), with no bias.
     /// Nil when there are no usable pairs.
-    public static func train(_ pairs: [PairSample]) -> PairModel? {
-        let usable = pairs.filter { $0.winner.isUsable && $0.loser.isUsable }
+    public static func train(_ pairs: [PairSample],
+                             featureVersion: Int = PreferenceFeatures.mobileCLIPVersion) -> PairModel? {
+        let usable = pairs.filter { $0.winner.isUsable(featureVersion) && $0.loser.isUsable(featureVersion) }
         guard !usable.isEmpty else { return nil }
         var x: [[Float]] = [], y: [Float] = [], w: [Float] = []
         x.reserveCapacity(usable.count * 2)
@@ -211,8 +215,10 @@ public enum Qualification {
     /// `precision` is nil when CV cannot run (fewer than `folds` samples in a class) or nothing held out
     /// reaches p ≥ 0.90. `qualified` needs ≥ 50 / 50 `train` answers, ≥ 10 such held-out predictions and
     /// precision ≥ 0.95.
-    public static func evaluate(_ samples: [SingleSample], folds: Int = 5) -> (precision: Double?, qualified: Bool) {
-        let usable = samples.filter { $0.features.isUsable }
+    public static func evaluate(_ samples: [SingleSample], folds: Int = 5,
+                                featureVersion: Int = PreferenceFeatures.mobileCLIPVersion)
+        -> (precision: Double?, qualified: Bool) {
+        let usable = samples.filter { $0.features.isUsable(featureVersion) }
         let keeps = usable.filter { !$0.isRemove }.sorted { $0.labelID < $1.labelID }
         let removes = usable.filter(\.isRemove).sorted { $0.labelID < $1.labelID }
         guard folds >= 2, keeps.count >= folds, removes.count >= folds else { return (nil, false) }
@@ -246,21 +252,23 @@ public enum Qualification {
 // MARK: - Trainer
 
 public enum PreferenceTrainer {
-    /// Trains both models from label snapshots. `latest` maps asset id → latest label is "remove".
+    /// Trains both models from label snapshots of `featureVersion` (the active image model's); snapshots made
+    /// with another model are ignored. `latest` maps asset id → latest label is "remove".
     public static func snapshot(singles: [SingleSample], pairs: [PairSample], latest: [String: Bool],
-                                generation: Int) -> PreferenceSnapshot {
-        let usableSingles = singles.filter { $0.features.isUsable }
-        let usablePairs = pairs.filter { $0.winner.isUsable && $0.loser.isUsable }
+                                generation: Int,
+                                featureVersion: Int = PreferenceFeatures.mobileCLIPVersion) -> PreferenceSnapshot {
+        let usableSingles = singles.filter { $0.features.isUsable(featureVersion) }
+        let usablePairs = pairs.filter { $0.winner.isUsable(featureVersion) && $0.loser.isUsable(featureVersion) }
         let train = usableSingles.filter { $0.source == PreferenceSources.train }
         let trainRemove = train.count(where: \.isRemove)
         let trainKeep = train.count - trainRemove
         let deliberatePairs = usablePairs.count(where: { PreferenceSources.isDeliberatePair($0.source) })
         let trainPairs = usablePairs.count(where: { $0.source == PreferenceSources.trainPair })
 
-        let single = SingleModel.train(usableSingles)
-        let pair = PairModel.train(usablePairs)
+        let single = SingleModel.train(usableSingles, featureVersion: featureVersion)
+        let pair = PairModel.train(usablePairs, featureVersion: featureVersion)
         let qualification = single == nil ? (precision: nil, qualified: false)
-                                           : Qualification.evaluate(usableSingles)
+                                           : Qualification.evaluate(usableSingles, featureVersion: featureVersion)
 
         let status = PreferenceStatus(
             trainKeep: trainKeep, trainRemove: trainRemove, deliberatePairs: deliberatePairs,

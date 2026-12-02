@@ -464,7 +464,7 @@ final class AnalysisPipelineTests: XCTestCase {
         XCTAssertFalse(s.startsTicked)
     }
 
-    private func recordLabels(_ cache: AnalysisCache, count: Int, remove: Bool = true, version: Int = PreferenceFeatures.version,
+    private func recordLabels(_ cache: AnalysisCache, count: Int, remove: Bool = true, version: Int = PreferenceFeatures.version(forEmbedder: "fake-embedder@1"),
                               prefix: String = "l") async throws {
         for i in 0..<count {
             try await cache.recordLabelAsync(assetID: "\(prefix)\(i)", isRemove: remove, source: "train",
@@ -485,7 +485,7 @@ final class AnalysisPipelineTests: XCTestCase {
 
     func test_staleSnapshotLabels_ignored() async throws {
         let cache = try AnalysisCache(path: ":memory:")
-        try await recordLabels(cache, count: 8, version: PreferenceFeatures.version + 1)
+        try await recordLabels(cache, count: 8, version: PreferenceFeatures.mobileCLIPVersion)
         let r = try await semanticPipeline(docLib(), cache: cache, vector: axis(0), semantic: classifier())
             .run(range: range, allowNetworkPreviews: true) { _ in }
         XCTAssertTrue(r.habits.isEmpty)

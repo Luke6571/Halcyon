@@ -15,13 +15,17 @@ public final class PreferenceService {
 
     @ObservationIgnored private let cache: AnalysisCache
     @ObservationIgnored private let debounce: Duration
+    /// Feature version of the active image model; snapshots of other models are ignored.
+    @ObservationIgnored private let featureVersion: Int
     @ObservationIgnored private var listener: Task<Void, Never>?
     /// The latest retrain; the next one waits for it so snapshots publish in order.
     @ObservationIgnored private var running: Task<Void, Never>?
 
-    public init(cache: AnalysisCache, debounce: Duration = .seconds(1)) {
+    public init(cache: AnalysisCache, debounce: Duration = .seconds(1),
+                featureVersion: Int = PreferenceFeatures.mobileCLIPVersion) {
         self.cache = cache
         self.debounce = debounce
+        self.featureVersion = featureVersion
     }
 
     /// Trains once now, then retrains `debounce` after the labels stop changing. Calling it again does nothing.
@@ -47,7 +51,7 @@ public final class PreferenceService {
     /// Reads all label snapshots, trains off the main actor and publishes the result.
     public func retrainNow() async {
         let previous = running
-        let cache = self.cache
+        let cache = self.cache, featureVersion = self.featureVersion
         let task = Task { [weak self] in
             await previous?.value
             let singles: [SingleSample], pairs: [PairSample], latest: [String: Bool]
@@ -61,7 +65,8 @@ public final class PreferenceService {
             guard let self else { return }
             let next = self.generation + 1
             let snapshot = await Task.detached(priority: .utility) {
-                PreferenceTrainer.snapshot(singles: singles, pairs: pairs, latest: latest, generation: next)
+                PreferenceTrainer.snapshot(singles: singles, pairs: pairs, latest: latest, generation: next,
+                                           featureVersion: featureVersion)
             }.value
             self.snapshot = snapshot
             self.status = snapshot.status

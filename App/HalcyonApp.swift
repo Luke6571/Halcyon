@@ -1,3 +1,4 @@
+import PreferenceKit
 import SwiftUI
 import os
 import AnalysisKit
@@ -20,7 +21,8 @@ struct HalcyonApp: App {
         let library = PhotoKitLibrary()
         let cache = Self.openCache()
         let embedder = Self.loadEmbedder()
-        let preferences = PreferenceService(cache: cache)
+        let preferences = PreferenceService(
+            cache: cache, featureVersion: PreferenceFeatures.version(forEmbedder: embedder?.identifier))
         preferences.start()
         let worker = VisionWorker(embedder: embedder)
         let semantic = Self.loadSemanticClassifier(embedderID: embedder?.identifier)
