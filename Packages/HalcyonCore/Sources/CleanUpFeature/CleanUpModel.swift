@@ -142,6 +142,8 @@ public final class CleanUpModel {
     public func quality(for assetID: String) -> QualitySignals? { qualityByID[assetID] }
     /// Every asset analysed in the last run (for diagnostics export).
     public private(set) var analyzedAssets: [AssetInfo] = []
+    /// How long each phase of the last completed Analyse took (for the diagnostics export).
+    public private(set) var lastTimings: [PhaseTiming] = []
 
     /// The current preference model's P(remove) for an analysed photo; nil without a model or features.
     public func learnedScore(for assetID: String) -> Double? {
@@ -584,6 +586,7 @@ public final class CleanUpModel {
         features = result.features
         semanticByID = result.semantic
         analyzedAssets = result.analyzedAssets
+        lastTimings = result.timings
         analysedGeneration = preferences == nil ? nil : (result.preferenceGeneration ?? 1)
         filter = .all
         unavailableCount = result.unavailableCount

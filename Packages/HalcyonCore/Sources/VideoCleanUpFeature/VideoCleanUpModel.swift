@@ -62,6 +62,8 @@ public final class VideoCleanUpModel {
     public private(set) var analyzedCount = 0
     /// Every video in the range, largest file first.
     public private(set) var largest: [AssetInfo] = []
+    /// How long each phase of the last completed Analyse took (for the diagnostics export).
+    public private(set) var lastTimings: [PhaseTiming] = []
     public private(set) var largestTicked: Set<String> = []
     public private(set) var keptTotalCount = 0
 
@@ -543,6 +545,7 @@ public final class VideoCleanUpModel {
         keepers = result.keepers
         signalsByID = result.signals
         largest = result.largest
+        lastTimings = result.timings
         largestTicked = []
         notCheckedIDs = result.notCheckedInsideIDs
         notCheckedInside = result.notCheckedInside

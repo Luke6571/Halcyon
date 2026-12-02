@@ -77,7 +77,7 @@ struct SettingsView: View {
             } header: {
                 Text("Diagnostics")
             } footer: {
-                Text("Saves the last analysis (\(model.analyzedAssets.count) photos, \(videos.largest.count) videos) as spreadsheets of Halcyon's decisions and scores (report.csv, videos.csv), plus small thumbnails, to a folder you choose. Use it to check why photos were or weren't suggested. Nothing is sent anywhere.")
+                Text("Saves the last analysis (\(model.analyzedAssets.count) photos, \(videos.largest.count) videos) as spreadsheets of Halcyon's decisions and scores (report.csv, videos.csv), how long each step took (timings.txt), plus small thumbnails, to a folder you choose. Use it to check why photos were or weren't suggested. Nothing is sent anywhere.")
             }
         }
         .formStyle(.grouped)

@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import VideoCleanUpFeature
 
 /// Writes the last analysis as `report.csv` plus small JPEG thumbnails named by row index (and, when videos were
-/// analysed, `videos.csv` plus poster thumbnails in `video-thumbs`),
+/// analysed, `videos.csv` plus poster thumbnails in `video-thumbs`), and `timings.txt` (how long each phase took),
 /// into a new folder inside a folder the user picks. Nothing is sent anywhere.
 @MainActor
 enum DiagnosticsExport {
@@ -27,6 +27,11 @@ enum DiagnosticsExport {
             .replacingOccurrences(of: ":", with: "-")
         let folder = parent.appendingPathComponent("Halcyon diagnostics \(stamp)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let timings = PhaseTiming.report(photos: rows.isEmpty ? [] : model.lastTimings,
+                                         videos: videoRows.isEmpty ? [] : videos.lastTimings)
+        if !timings.isEmpty {
+            try timings.write(to: folder.appendingPathComponent("timings.txt"), atomically: true, encoding: .utf8)
+        }
         var done = 0
         if !rows.isEmpty {
             let thumbs = folder.appendingPathComponent("thumbs", isDirectory: true)

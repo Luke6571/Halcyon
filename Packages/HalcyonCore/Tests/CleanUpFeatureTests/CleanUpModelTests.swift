@@ -53,6 +53,13 @@ final class CleanUpModelTests: XCTestCase {
         XCTAssertNotNil(m.groups.first?.keeper)
     }
 
+    func test_cleanUpModel_keepsLastTimings() async throws {
+        let (m, _, _) = try makeModel()
+        XCTAssertEqual(m.lastTimings, [])
+        await m.analyse()
+        XCTAssertEqual(m.lastTimings.map(\.name), ["reading", "fingerprinting", "checksumming", "grouping"])
+    }
+
     func test_toggle_updatesRecoverableBytes() async throws {
         let (m, _, _) = try makeModel()
         await m.analyse()

@@ -9,6 +9,16 @@ public struct PhaseTiming: Sendable, Equatable {
         self.name = name
         self.seconds = seconds
     }
+
+    /// Plain-text report for the diagnostics export; a section appears only when that analysis ran.
+    public static func report(photos: [PhaseTiming], videos: [PhaseTiming]) -> String {
+        var out = ""
+        for (title, timings) in [("Photos", photos), ("Videos", videos)] where !timings.isEmpty {
+            out += "\(title)\n"
+            for t in timings { out += "  \(t.name) \(String(format: "%.2f", t.seconds)) s\n" }
+        }
+        return out
+    }
 }
 
 /// Measures consecutive phases: each `lap` closes the phase started by the previous one.
