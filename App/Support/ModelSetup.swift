@@ -11,6 +11,8 @@ enum ModelSetup {
 
     /// The model loaded at launch (nil when none could be loaded).
     private(set) static var activeID: String?
+    /// Set when the chosen installed model turned out to be broken (shown in Settings).
+    private(set) static var problem: String?
 
     /// `~/Library/Containers/…/Application Support/Halcyon/Models` (inside the sandbox).
     static var modelsFolder: URL {
@@ -44,7 +46,25 @@ enum ModelSetup {
         }
         if embedder == nil { log.error("No image model could be loaded; Train is disabled") }
         activeID = embedder?.identifier
+        if let custom = embedder as? CoreMLImageEmbedder, let entry = chosen { probe(custom, name: entry.displayName) }
         return embedder
+    }
+
+    /// Loads an installed model off the main thread to check it matches its manifest. If it doesn't, the saved
+    /// choice is cleared so the next launch uses the built-in model, and Settings explains why.
+    private static func probe(_ embedder: CoreMLImageEmbedder, name: String) {
+        Task.detached(priority: .utility) {
+            do {
+                try embedder.validate()
+            } catch {
+                let message = "\(name) couldn't be loaded (\(error.localizedDescription)). Quit and reopen Halcyon to go back to the built-in model."
+                await MainActor.run {
+                    problem = message
+                    UserDefaults.standard.removeObject(forKey: selectionKey)
+                    log.error("\(message, privacy: .public)")
+                }
+            }
+        }
     }
 
     private static func make(_ entry: ModelEntry) -> (any ImageEmbedder)? {

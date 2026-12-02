@@ -1,4 +1,5 @@
 import XCTest
+import CoreGraphics
 @testable import AnalysisKit
 
 final class ModelCatalogTests: XCTestCase {
@@ -85,5 +86,24 @@ final class ModelCatalogTests: XCTestCase {
         let m = EmbedderManifest(identifier: "x@1", displayName: "X", model: "x.mlmodelc", input: "image",
                                  output: "e", dimension: 4)
         XCTAssertThrowsError(try CoreMLImageEmbedder(manifest: m, modelURL: root.appendingPathComponent("x.mlmodelc")))
+    }
+
+    func test_coreMLEmbedder_brokenModel_validateThrows_andFailureIsRemembered() throws {
+        let url = root.appendingPathComponent("broken.mlmodelc")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        let m = EmbedderManifest(identifier: "x@1", displayName: "X", model: "broken.mlmodelc", input: "image",
+                                 output: "e", dimension: 4)
+        let e = try CoreMLImageEmbedder(manifest: m, modelURL: url)
+        XCTAssertThrowsError(try e.validate())
+        XCTAssertTrue(e.loadFailed)
+        XCTAssertThrowsError(try e.embed(FixtureImagesStub.image()))
+    }
+}
+
+private enum FixtureImagesStub {
+    static func image() -> CGImage {
+        let ctx = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        return ctx.makeImage()!
     }
 }

@@ -46,7 +46,9 @@ struct SettingsView: View {
                     }
                     Button("Refresh") { models = ModelSetup.catalog() }
                 }
-                if let active = ModelSetup.activeID, modelSelection.wrappedValue != active {
+                if let problem = ModelSetup.problem {
+                    Text(problem).font(.caption).foregroundStyle(.red)
+                } else if let active = ModelSetup.activeID, modelSelection.wrappedValue != active {
                     Text("Quit and reopen Halcyon to switch models.").font(.caption).foregroundStyle(.orange)
                 }
             } header: {

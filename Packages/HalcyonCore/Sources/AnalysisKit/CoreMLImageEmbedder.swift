@@ -24,17 +24,43 @@ public final class CoreMLImageEmbedder: ImageEmbedder, @unchecked Sendable {
         self.dimension = manifest.dimension
     }
 
+    /// The first load error; a broken model is never loaded again (loading takes seconds).
+    private var loadError: (any Error)?
+
+    /// True once loading the model has failed.
+    public var loadFailed: Bool { lock.withLock { loadError != nil } }
+
+    /// Loads the model and checks the manifest's input, output and dimension against it. Throws on any mismatch.
+    public func validate() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        _ = try loadedModel()
+    }
+
     // Caller holds `lock`.
     private func loadedModel() throws -> (model: MLModel, constraint: MLImageConstraint) {
         if let loaded { return loaded }
-        let configuration = MLModelConfiguration()
-        configuration.computeUnits = .all
-        let model = try MLModel(contentsOf: modelURL, configuration: configuration)
-        guard let constraint = model.modelDescription.inputDescriptionsByName[manifest.input]?.imageConstraint else {
-            throw EmbedderError.missingInput
+        if let loadError { throw loadError }
+        do {
+            let configuration = MLModelConfiguration()
+            configuration.computeUnits = .all
+            let model = try MLModel(contentsOf: modelURL, configuration: configuration)
+            let description = model.modelDescription
+            guard let constraint = description.inputDescriptionsByName[manifest.input]?.imageConstraint else {
+                throw EmbedderError.missingInput
+            }
+            guard let output = description.outputDescriptionsByName[manifest.output],
+                  output.type == .multiArray else { throw EmbedderError.missingOutput }
+            if let shape = output.multiArrayConstraint?.shape, !shape.isEmpty {
+                let count = shape.reduce(1) { $0 * $1.intValue }
+                guard count == dimension else { throw EmbedderError.unexpectedShape(count) }
+            }
+            loaded = (model, constraint)
+            return (model, constraint)
+        } catch {
+            loadError = error
+            throw error
         }
-        loaded = (model, constraint)
-        return (model, constraint)
     }
 
     public func embed(_ image: CGImage) throws -> [Float] {

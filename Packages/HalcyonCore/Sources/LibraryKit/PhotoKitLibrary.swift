@@ -56,9 +56,10 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
         }
     }
 
-    /// Serial queue for listing the library: reading each asset's resources blocks, so it must never run on
-    /// Swift's cooperative thread pool.
-    private static let listingQueue = DispatchQueue(label: "halcyon.library.listing", qos: .userInitiated)
+    /// Queue for listing the library: reading each asset's resources blocks, so it must never run on Swift's
+    /// cooperative thread pool. Concurrent, so a small lookup (Train) never waits behind a full listing.
+    private static let listingQueue = DispatchQueue(label: "halcyon.library.listing", qos: .userInitiated,
+                                                    attributes: .concurrent)
 
     /// Runs `work` on `listingQueue`. Cancelling the calling task sets the flag that `work` polls.
     private static func offPool<T: Sendable>(_ work: @escaping @Sendable (CancelFlag) throws -> T) async throws -> T {
@@ -74,7 +75,7 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
         }
     }
 
-    /// Maps a fetch result to `AssetInfo`, checking for cancellation every 500 assets.
+    /// Maps a fetch result to `AssetInfo`, checking for cancellation before each asset.
     private static func infos(
         from fetched: PHFetchResult<PHAsset>, mediaTypes: Set<MediaType>, albumMembers: Set<String>,
         _ flag: CancelFlag
@@ -82,7 +83,7 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
         var result: [AssetInfo] = []
         var cancelled = false
         fetched.enumerateObjects { asset, index, stop in
-            if index % 500 == 0, flag.isCancelled { cancelled = true; stop.pointee = true; return }
+            if flag.isCancelled { cancelled = true; stop.pointee = true; return }
             let type = mediaType(of: asset)
             guard mediaTypes.contains(type) else { return }
             result.append(info(for: asset, type: type, inUserAlbum: albumMembers.contains(asset.localIdentifier)))
@@ -99,9 +100,11 @@ public final class PhotoKitLibrary: PhotoLibrary, @unchecked Sendable {
         let albums = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .albumRegular, options: nil)
         albums.enumerateObjects { album, _, stop in
             if flag.isCancelled { cancelled = true; stop.pointee = true; return }
-            PHAsset.fetchAssets(in: album, options: nil).enumerateObjects { asset, _, _ in
+            PHAsset.fetchAssets(in: album, options: nil).enumerateObjects { asset, _, innerStop in
+                if flag.isCancelled { cancelled = true; innerStop.pointee = true; return }
                 ids.insert(asset.localIdentifier)
             }
+            if cancelled { stop.pointee = true }
         }
         if cancelled { throw CancellationError() }
         return ids
