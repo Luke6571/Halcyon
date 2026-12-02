@@ -8,3 +8,4 @@ Packages/HalcyonCore/.swiftpm/
 Config/Local.xcconfig
 Models/
 __pycache__/
+__pycache__/
