@@ -1,0 +1,43 @@
+{
+  "brand": "Halcyon",
+  "tagline": "Calm after the shoot",
+  "brief": "A macOS app that culls a messy photo library down to the keepers. The mark should feel like the moment the noise settles: from chaos to calm.",
+  "adjectives": [
+    "calm",
+    "precise",
+    "clear",
+    "quietly confident"
+  ],
+  "criteria": "One idea at a glance, recognisable as a kingfisher, holds up as an app icon and favicon, works in one colour.",
+  "industry": "consumer-app",
+  "nav": [
+    "How it works",
+    "Pricing",
+    "Download"
+  ],
+  "brand_color": "#14256A",
+  "greyscale": false,
+  "designer": "Halcyon",
+  "round": 2,
+  "concepts": [
+    {
+      "name": "Ring-down",
+      "symbol": "halcyon-symbol.svg",
+      "lockup": "halcyon-horizontal.svg",
+      "lockup_on_dark": "halcyon-horizontal-white.svg",
+      "symbol_on_tile": "halcyon-symbol-small-on-dark.svg",
+      "idea": "One line: a restless wave rings down and settles into a still kingfisher.",
+      "rationale": [
+        "Chaos to calm is the drawing itself: the culling story in one stroke",
+        "The halcyon (kingfisher) gives the name a face; the straight beak is the decisive pick",
+        "Same round-capped line draws the custom wordmark, so mark and name are one family"
+      ]
+    }
+  ],
+  "recommendation": "Ring-down, with the small-size cut (one spike + head) for the favicon and the 16\u201364 px app icon sizes.",
+  "next_steps": [
+    "Swap the app icon in Xcode (AppIcon.appiconset)",
+    "Use the horizontal lockup on the site and in the README",
+    "Trademark search before public launch"
+  ]
+}
