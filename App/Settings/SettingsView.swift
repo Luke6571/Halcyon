@@ -1,4 +1,5 @@
 import SwiftUI
+import AnalysisKit
 import CleanUpFeature
 import LibraryKit
 import VideoCleanUpFeature
@@ -23,6 +24,8 @@ struct SettingsView: View {
     @State private var confirmingReset = false
     @State private var exportProgress: (done: Int, total: Int)?
     @State private var exportMessage: String?
+    @AppStorage(ModelSetup.selectionKey) private var chosenModelID = ""
+    @State private var models: [ModelEntry] = []
 
     var body: some View {
         Form {
@@ -30,6 +33,26 @@ struct SettingsView: View {
                 Toggle("Download previews from iCloud when needed", isOn: $downloadPreviews)
             } footer: {
                 Text("Small previews are downloaded through Photos when a photo isn't on this Mac. Nothing else leaves your Mac.")
+            }
+            Section {
+                Picker("Image model", selection: modelSelection) {
+                    ForEach(models) { Text($0.displayName).tag($0.id) }
+                }
+                HStack {
+                    Button("Open Models Folder") {
+                        try? FileManager.default.createDirectory(at: ModelSetup.modelsFolder,
+                                                                 withIntermediateDirectories: true)
+                        NSWorkspace.shared.open(ModelSetup.modelsFolder)
+                    }
+                    Button("Refresh") { models = ModelSetup.catalog() }
+                }
+                if let active = ModelSetup.activeID, modelSelection.wrappedValue != active {
+                    Text("Quit and reopen Halcyon to switch models.").font(.caption).foregroundStyle(.orange)
+                }
+            } header: {
+                Text("Image model")
+            } footer: {
+                Text("To add a model, put a folder containing a compiled .mlmodelc and a manifest.json in the Models folder. Each model learns from its own Train answers: switching back brings your earlier answers back. \"What's in the photo\" categories (screens, receipts, food…) need the built-in model.")
             }
             Section {
                 Button("Reset kept photos…") { confirmingReset = true }
@@ -58,8 +81,19 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { models = ModelSetup.catalog() }
         .navigationTitle("Settings")
         .resetKeptConfirmation(isPresented: $confirmingReset, count: model.keptTotalCount) { model.resetKept() }
+    }
+
+    /// The saved choice, or the model running now when nothing valid is saved.
+    private var modelSelection: Binding<String> {
+        Binding(
+            get: {
+                if models.contains(where: { $0.id == chosenModelID }) { return chosenModelID }
+                return ModelSetup.activeID ?? models.first?.id ?? ""
+            },
+            set: { chosenModelID = $0 })
     }
 
     private func export() {

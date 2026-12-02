@@ -20,7 +20,7 @@ struct HalcyonApp: App {
     init() {
         let library = PhotoKitLibrary()
         let cache = Self.openCache()
-        let embedder = Self.loadEmbedder()
+        let embedder = ModelSetup.loadEmbedder()
         let preferences = PreferenceService(
             cache: cache, featureVersion: PreferenceFeatures.version(forEmbedder: embedder?.identifier))
         preferences.start()
@@ -39,20 +39,6 @@ struct HalcyonApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(library: library, cleanUp: model, videos: videos, train: train)
-        }
-    }
-
-    private static func loadEmbedder() -> MobileCLIPEmbedder? {
-        let log = Logger(subsystem: "com.halcyon.app", category: "embedder")
-        guard let url = Bundle.main.url(forResource: "MobileCLIP-S2-Image", withExtension: "mlmodelc") else {
-            log.error("MobileCLIP model missing from the app bundle; Train is disabled")
-            return nil
-        }
-        do {
-            return try MobileCLIPEmbedder(compiledModelURL: url)
-        } catch {
-            log.error("Loading MobileCLIP failed: \(error.localizedDescription)")
-            return nil
         }
     }
 

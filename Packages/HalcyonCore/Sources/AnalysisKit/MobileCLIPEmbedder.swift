@@ -12,7 +12,8 @@ public enum EmbedderError: Error, Equatable {
 
 /// Apple MobileCLIP-S2 image encoder (Core ML). Output is L2-normalised, 512 values.
 public final class MobileCLIPEmbedder: ImageEmbedder, @unchecked Sendable {
-    public let identifier = "mobileclip-s2-image@3e0a7bf"
+    public static let bundledIdentifier = "mobileclip-s2-image@3e0a7bf"
+    public let identifier = MobileCLIPEmbedder.bundledIdentifier
     public let dimension = 512
 
     private let compiledModelURL: URL
