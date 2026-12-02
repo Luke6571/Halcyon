@@ -683,6 +683,102 @@ final class CleanUpModelTests: XCTestCase {
 
     private func suggestion(_ m: CleanUpModel, _ id: String) -> Suggestion? { m.suggestions.first { $0.id == id } }
 
+    // MARK: Undo (⌘Z)
+
+    func test_undo_toggle_restoresTick() async throws {
+        let (m, _, _) = try makeModel()
+        await m.analyse()
+        XCTAssertFalse(m.canUndo)
+        m.toggle("b1")
+        XCTAssertFalse(m.ticked.contains("b1"))
+        XCTAssertTrue(m.canUndo)
+        XCTAssertTrue(m.undo())
+        XCTAssertTrue(m.ticked.contains("b1"))
+        XCTAssertFalse(m.canUndo)
+    }
+
+    func test_undo_moveToKept_unmarksKeptInStore() async throws {
+        let (m, _, cache) = try makeModel()
+        await m.analyse()
+        XCTAssertTrue(m.move("b1", to: .kept))
+        XCTAssertEqual(Set(try cache.keptModificationDates().keys), ["b1"])
+        XCTAssertTrue(m.undo())
+        XCTAssertTrue(try cache.keptModificationDates().isEmpty)
+        XCTAssertTrue(m.toDeleteItems.map(\.id).contains("b1"))
+        XCTAssertTrue(m.ticked.contains("b1"))
+        XCTAssertFalse(try cache.labels().contains { $0.assetID == "b1" })
+    }
+
+    func test_undo_moveOutOfKept_restoresKeptInStore() async throws {
+        let (m, _, cache) = try makeModel()
+        await m.analyse()
+        m.move("b1", to: .kept)
+        m.move("b1", to: .maybe)
+        XCTAssertTrue(try cache.keptModificationDates().isEmpty)
+        XCTAssertTrue(m.undo())
+        XCTAssertEqual(Set(try cache.keptModificationDates().keys), ["b1"])
+        XCTAssertEqual(m.keptItems.map(\.id), ["b1"])
+    }
+
+    func test_undo_keepAll_restoresEverything() async throws {
+        let (m, _, cache) = try makeModel()
+        await m.analyse()
+        let before = m.ticked
+        m.keepAll(.toDelete)
+        XCTAssertTrue(m.toDeleteItems.isEmpty)
+        XCTAssertTrue(m.undo())
+        XCTAssertEqual(m.ticked, before)
+        XCTAssertTrue(try cache.keptModificationDates().isEmpty)
+    }
+
+    func test_undo_deleteBoth_dropsQueuedKeeper() async throws {
+        let (m, _, _) = try makeModel()
+        await m.analyse()
+        let before = Set(m.suggestions.map(\.id))
+        XCTAssertTrue(m.deleteBoth("b1"))
+        XCTAssertTrue(m.undo())
+        XCTAssertEqual(Set(m.suggestions.map(\.id)), before)
+        XCTAssertFalse(m.isQueuedForDeletion("a1"))
+        XCTAssertFalse(m.canUndo, "deleteBoth is one undo step")
+    }
+
+    func test_undo_swap_restoresKeeper_andRemovesSwapLabels() async throws {
+        let (m, _, cache) = try makeModel()
+        await m.analyse()
+        XCTAssertTrue(m.swapKeeper("b1"))
+        XCTAssertTrue(m.undo())
+        XCTAssertEqual(suggestion(m, "b1")?.keeperID, "a1")
+        XCTAssertFalse(m.isQueuedForDeletion("a1"))
+        XCTAssertTrue(try cache.keptModificationDates().isEmpty)
+        XCTAssertFalse(try cache.labels().contains { $0.source == "viewer-swap" })
+        let pairs = try await cache.trainingPairsAsync()
+        XCTAssertFalse(pairs.contains { $0.source == "viewer-swap" })
+    }
+
+    func test_undo_severalSteps_inReverseOrder() async throws {
+        let (m, _, _) = try makeModel()
+        await m.analyse()
+        m.toggle("b1")
+        m.toggle("b2")
+        XCTAssertTrue(m.undo())
+        XCTAssertTrue(m.ticked.contains("b2"))
+        XCTAssertFalse(m.ticked.contains("b1"))
+        XCTAssertTrue(m.undo())
+        XCTAssertTrue(m.ticked.contains("b1"))
+    }
+
+    func test_undo_clearedByDeleteAndAnalyse() async throws {
+        let (m, _, _) = try makeModel()
+        await m.analyse()
+        m.toggle("b1")
+        await m.analyse()
+        XCTAssertFalse(m.canUndo)
+        m.toggle("b1")
+        await m.deleteTicked()
+        XCTAssertFalse(m.canUndo)
+        XCTAssertFalse(m.undo())
+    }
+
     func test_deleteBoth_queuesPhotoAndKeeper() async throws {
         let (m, _, _) = try makeModel()
         await m.analyse()

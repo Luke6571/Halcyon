@@ -54,7 +54,8 @@ public final class TrainModel {
         enum Kind {
             /// Keep/remove labels from a single card or a "keep both" / "delete both" pair answer.
             case labels([RecordedLabel])
-            case pair(winnerID: String, loserID: String)
+            /// A pair choice; the loser is labelled remove (and marked) in `removed`.
+            case pair(winnerID: String, loserID: String, removed: [RecordedLabel])
         }
         let kind: Kind
         let card: TrainCard
@@ -143,12 +144,26 @@ public final class TrainModel {
         await answer(card: .pair(l, r), candidates: current, remove: remove)
     }
 
-    /// Labels every candidate keep or remove; a remove also marks it unless it is (now) a favourite.
-    /// All-or-nothing: if any write fails, the ones already made are rolled back.
+    /// Labels every candidate keep or remove, then shows the next card.
     private func answer(card: TrainCard, candidates: [Candidate], remove: Bool) async {
         isBusy = true
         defer { isBusy = false }
         noticeMessage = nil
+        guard let (recorded, sawFavourite) = await recordLabels(candidates, remove: remove) else {
+            noticeMessage = "Couldn't save that answer."
+            await refreshMarked()
+            return
+        }
+        if sawFavourite { noticeMessage = "Favourite — Halcyon won't remove it" }
+        push(Action(kind: .labels(recorded), card: card, candidates: candidates))
+        await refreshMarked()
+        await nextCard()
+    }
+
+    /// Labels every candidate keep or remove; a remove also marks it unless it is (now) a favourite.
+    /// All-or-nothing: if any write fails, the ones already made are rolled back and nil is returned.
+    private func recordLabels(_ candidates: [Candidate], remove: Bool) async
+        -> (recorded: [RecordedLabel], sawFavourite: Bool)? {
         let cache = self.cache
         var recorded: [RecordedLabel] = []
         var sawFavourite = false
@@ -185,14 +200,9 @@ public final class TrainModel {
                 try? await cache.deleteLabelAsync(id: r.labelID)
                 if r.marked { try? await cache.unmarkAsync(r.assetID) }
             }
-            noticeMessage = "Couldn't save that answer."
-            await refreshMarked()
-            return
+            return nil
         }
-        if sawFavourite { noticeMessage = "Favourite — Halcyon won't remove it" }
-        push(Action(kind: .labels(recorded), card: card, candidates: candidates))
-        await refreshMarked()
-        await nextCard()
+        return (recorded, sawFavourite)
     }
 
     public func choose(left: Bool) async {
@@ -212,7 +222,17 @@ public final class TrainModel {
             noticeMessage = "Couldn't save that answer."
             return
         }
-        push(Action(kind: .pair(winnerID: w.asset.id, loserID: x.asset.id), card: .pair(l, r), candidates: current))
+        // The photo not chosen is thrown away: labelled remove and marked (never a favourite).
+        guard let (removed, sawFavourite) = await recordLabels([x], remove: true) else {
+            try? await cache.deletePairAsync(winnerID: w.asset.id, loserID: x.asset.id, source: PreferenceSources.trainPair)
+            noticeMessage = "Couldn't save that answer."
+            await refreshMarked()
+            return
+        }
+        if sawFavourite { noticeMessage = "Favourite — Halcyon won't remove it" }
+        push(Action(kind: .pair(winnerID: w.asset.id, loserID: x.asset.id, removed: removed), card: .pair(l, r),
+                    candidates: current))
+        await refreshMarked()
         await nextCard()
     }
 
@@ -241,7 +261,11 @@ public final class TrainModel {
                     try await cache.deleteLabelAsync(id: l.labelID)
                     if l.marked { try await cache.unmarkAsync(l.assetID) }
                 }
-            case .pair(let w, let l):
+            case .pair(let w, let l, let removed):
+                for r in removed {
+                    try await cache.deleteLabelAsync(id: r.labelID)
+                    if r.marked { try await cache.unmarkAsync(r.assetID) }
+                }
                 try await cache.deletePairAsync(winnerID: w, loserID: l, source: PreferenceSources.trainPair)
             }
         } catch {

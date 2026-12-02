@@ -28,7 +28,7 @@ struct RootView: View {
     let videos: VideoCleanUpModel
     let train: TrainModel
     @AppStorage("downloadPreviews") private var downloadPreviews = true
-    @State private var selection: SidebarItem? = .cleanUp
+    @Binding var selection: SidebarItem?
 
     var body: some View {
         NavigationSplitView {

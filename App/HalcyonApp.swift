@@ -16,6 +16,7 @@ struct HalcyonApp: App {
     @State private var model: CleanUpModel
     @State private var videos: VideoCleanUpModel
     @State private var train: TrainModel
+    @State private var section: SidebarItem? = .cleanUp
 
     init() {
         let library = PhotoKitLibrary()
@@ -38,7 +39,33 @@ struct HalcyonApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(library: library, cleanUp: model, videos: videos, train: train)
+            RootView(library: library, cleanUp: model, videos: videos, train: train, selection: $section)
+        }
+        .commands {
+            // ⌘Z undoes the last action in whichever section is showing.
+            CommandGroup(replacing: .undoRedo) {
+                Button("Undo") { undo() }
+                    .keyboardShortcut("z", modifiers: .command)
+                    .disabled(!canUndo)
+            }
+        }
+    }
+
+    private var canUndo: Bool {
+        switch section ?? .cleanUp {
+        case .cleanUp: model.canUndo
+        case .videos: videos.canUndo
+        case .train: true
+        case .settings: false
+        }
+    }
+
+    private func undo() {
+        switch section ?? .cleanUp {
+        case .cleanUp: withAnimation(.snappy) { _ = model.undo() }
+        case .videos: withAnimation(.snappy) { _ = videos.undo() }
+        case .train: Task { await train.undo() }
+        case .settings: break
         }
     }
 

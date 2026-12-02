@@ -162,6 +162,7 @@ struct CleanUpView: View {
             .onKeyPress(.rightArrow) { moveSelection(1) }
             .onKeyPress(.upArrow) { moveSelection(-columns) }
             .onKeyPress(.downArrow) { moveSelection(columns) }
+            .followSelection(selectedID)
             .onKeyPress(characters: ["d", "D"]) { _ in moveSelected(to: .toDelete) }
             .onKeyPress(characters: ["m", "M"]) { _ in moveSelected(to: .maybe) }
             .onKeyPress(characters: ["k", "K"]) { _ in moveSelected(to: .kept) }
@@ -240,7 +241,7 @@ struct CleanUpView: View {
                 .foregroundStyle(.secondary)
                 .rollingNumbers(selected)
             Spacer()
-            Text("←→↑↓ select · D delete · M maybe · K keep · Space open")
+            Text("←→↑↓ select · D delete · M maybe · K keep · Space open · ⌘Z undo")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
             Spacer()

@@ -205,6 +205,38 @@ final class TrainModelTests: XCTestCase {
         XCTAssertTrue(after.isEmpty)
     }
 
+    func test_chooseLeft_marksRightForRemoval_andLabelsIt() async throws {
+        let (f, l, r) = try await pairFixture()
+        await f.model.choose(left: true)
+        XCTAssertEqual(try f.cache.markedIDs(), [r.id])
+        let s = try await f.cache.trainingSinglesAsync()
+        XCTAssertEqual(s.map(\.assetID), [r.id])
+        XCTAssertEqual(s.map(\.isRemove), [true])
+        XCTAssertFalse(try f.cache.markedIDs().contains(l.id))
+    }
+
+    func test_chooseRight_marksLeft_undoRestoresEverything() async throws {
+        let (f, l, r) = try await pairFixture()
+        await f.model.choose(left: false)
+        XCTAssertEqual(try f.cache.markedIDs(), [l.id])
+        await f.model.undo()
+        XCTAssertEqual(try f.cache.markedIDs(), [])
+        let singles = try await f.cache.trainingSinglesAsync()
+        XCTAssertTrue(singles.isEmpty)
+        let pairs = try await f.cache.trainingPairsAsync()
+        XCTAssertTrue(pairs.isEmpty)
+        XCTAssertEqual(f.model.state, .card(.pair(l, r)))
+    }
+
+    func test_choose_loserFavouritedSince_notMarked_notice() async throws {
+        let (f, l, r) = try await pairFixture()
+        await f.library.replace(asset(r.id, minute: 0, favourite: true))
+        await f.model.choose(left: true)
+        XCTAssertEqual(try f.cache.markedIDs(), [])
+        XCTAssertEqual(f.model.noticeMessage, "Favourite — Halcyon won't remove it")
+        _ = l
+    }
+
     private func pairFixture() async throws -> (Fixture, AssetInfo, AssetInfo) {
         let f = try await Fixture(assets: (0..<12).map { asset("a\($0)", minute: $0) })
         await f.model.start()

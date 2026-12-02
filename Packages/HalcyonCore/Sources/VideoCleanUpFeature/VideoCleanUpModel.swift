@@ -72,6 +72,9 @@ public final class VideoCleanUpModel {
     private var keptMap: [String: TimeInterval?] = [:]
     private var userRemoved: Set<String> = []
     private var pairedForDeletion: Set<String> = []
+    /// Review states to go back to with ⌘Z, most recent last.
+    private var undoStack: [ReviewCheckpoint] = []
+    private static let undoLimit = 100
     private var task: Task<Void, Never>?
     private var draining: Task<Void, Never>?
     private var runID = 0
@@ -184,18 +187,32 @@ public final class VideoCleanUpModel {
         case .toDelete, .maybe: items = self.items(tab, filter)
         case .kept: return
         }
-        guard !items.isEmpty, markKept(items) else { return }
+        guard !items.isEmpty else { return }
+        let checkpoint = makeCheckpoint()
+        guard markKept(items) else { return }
         recordKeepAll(items)
         ticked.subtract(items.map(\.id))
+        pushUndo(checkpoint)
     }
 
     public func unkeep(_ id: String) {
         guard state == .results, let s = suggestions.first(where: { $0.id == id }), isKept(s) else { return }
-        if unmarkKept([id]) { ticked.remove(id) }
+        let checkpoint = makeCheckpoint()
+        if unmarkKept([id]) {
+            ticked.remove(id)
+            pushUndo(checkpoint)
+        }
     }
 
     @discardableResult
     public func move(_ id: String, to tab: ResultsTab) -> Bool {
+        let checkpoint = makeCheckpoint()
+        guard moveWithoutUndo(id, to: tab) else { return false }
+        pushUndo(checkpoint)
+        return true
+    }
+
+    private func moveWithoutUndo(_ id: String, to tab: ResultsTab) -> Bool {
         guard state == .results, let s = suggestions.first(where: { $0.id == id }) else { return false }
         switch tab {
         case .kept:
@@ -216,6 +233,7 @@ public final class VideoCleanUpModel {
     public func toggle(_ id: String) {
         guard state == .results else { return }
         guard let s = suggestions.first(where: { $0.id == id }), !isKept(s) else { return }
+        pushUndo(makeCheckpoint())
         if ticked.contains(id) {
             ticked.remove(id)
             if s.startsTicked { userRemoved.insert(id) }
@@ -241,6 +259,15 @@ public final class VideoCleanUpModel {
     @discardableResult
     public func deleteBoth(_ id: String) -> Bool {
         guard let (s, keeper) = pairForKeeperChange(id) else { return false }
+        let checkpoint = makeCheckpoint()
+        // A half-done deleteBoth is rolled back, so it is one step either way.
+        guard deleteBoth(s, keeper) else { restore(checkpoint); return false }
+        pushUndo(checkpoint)
+        return true
+    }
+
+    private func deleteBoth(_ s: Suggestion, _ keeper: AssetInfo) -> Bool {
+        let id = s.id
         for other in suggestions where other.id != s.id && other.id != keeper.id && other.keeperID == keeper.id
             && !pairedForDeletion.contains(other.id) {
             ticked.remove(other.id)
@@ -248,7 +275,7 @@ public final class VideoCleanUpModel {
         }
         pairedForDeletion.formUnion([s.id, keeper.id])
         if let existing = suggestions.first(where: { $0.id == keeper.id }) {
-            guard move(existing.id, to: .toDelete) else { return false }
+            guard moveWithoutUndo(existing.id, to: .toDelete) else { return false }
         } else {
             if keptMap[keeper.id] != nil, !unmarkKept([keeper.id]) { return false }
             suggestions.append(Suggestion(
@@ -257,7 +284,7 @@ public final class VideoCleanUpModel {
             keepers[s.id] = s.asset
             ticked.insert(keeper.id)
         }
-        guard move(id, to: .toDelete) else { regroup(); return false }
+        guard moveWithoutUndo(id, to: .toDelete) else { regroup(); return false }
         regroup()
         return true
     }
@@ -266,6 +293,8 @@ public final class VideoCleanUpModel {
     @discardableResult
     public func swapKeeper(_ id: String) -> Bool {
         guard let (s, keeper) = pairForKeeperChange(id) else { return false }
+        var checkpoint = makeCheckpoint()
+        checkpoint.swapWinner = s.id
         if !isKept(s) {
             guard markKept([s]) else { return false }
         }
@@ -295,6 +324,7 @@ public final class VideoCleanUpModel {
         }
         ticked.insert(keeper.id)
         regroup()
+        pushUndo(checkpoint)
         return true
     }
 
@@ -315,6 +345,7 @@ public final class VideoCleanUpModel {
         if case .analysing = state { return }
         if state == .deleting || state == .needsAccess { return }
         state = .analysing(VideoProgress(phase: .readingLibrary, processed: 0, total: 0))
+        undoStack = []
         errorMessage = nil
         noticeMessage = nil
         runID += 1
@@ -450,6 +481,7 @@ public final class VideoCleanUpModel {
         do {
             // Labels are written only once the library confirms the delete (a cancelled dialog writes none).
             let reported = try await library.delete(ids: safe)
+            undoStack = []
             let removed = Set(safe)
             for id in reported.intersection(removed) {
                 recordLabel(id, isRemove: true, source: PreferenceSources.videosDelete)
@@ -478,6 +510,7 @@ public final class VideoCleanUpModel {
 
     public func toggleLargest(_ id: String) {
         guard state == .results, let asset = largest.first(where: { $0.id == id }), !asset.isFavorite else { return }
+        pushUndo(makeCheckpoint())
         if !largestTicked.insert(id).inserted { largestTicked.remove(id) }
     }
 
@@ -517,6 +550,7 @@ public final class VideoCleanUpModel {
         }
         do {
             let reported = try await library.delete(ids: safe)
+            undoStack = []
             let removed = reported.intersection(Set(safe))
             for id in removed { recordLabel(id, isRemove: true, source: PreferenceSources.videosDelete) }
             largest.removeAll { removed.contains($0.id) }
@@ -541,6 +575,7 @@ public final class VideoCleanUpModel {
     @_spi(Testing) public func applyForTesting(_ result: VideoAnalysisResult) { apply(result) }
 
     private func apply(_ result: VideoAnalysisResult) {
+        undoStack = []
         suggestions = result.suggestions
         keepers = result.keepers
         signalsByID = result.signals
@@ -584,5 +619,65 @@ public final class VideoCleanUpModel {
             default: return false
             }
         }
+    }
+
+    // MARK: Undo
+
+    /// Everything a review action can change, so ⌘Z can put it back.
+    private struct ReviewCheckpoint {
+        var suggestions: [Suggestion]
+        var ticked: Set<String>
+        var largestTicked: Set<String>
+        var userRemoved: Set<String>
+        var keepers: [String: AssetInfo]
+        var pairedForDeletion: Set<String>
+        var keptMap: [String: TimeInterval?]
+        /// Set for a swap: its keep label is removed on undo.
+        var swapWinner: String?
+    }
+
+    /// True when there is a review action to undo.
+    public var canUndo: Bool { state == .results && !undoStack.isEmpty }
+
+    private func makeCheckpoint() -> ReviewCheckpoint {
+        ReviewCheckpoint(suggestions: suggestions, ticked: ticked, largestTicked: largestTicked,
+                         userRemoved: userRemoved, keepers: keepers, pairedForDeletion: pairedForDeletion,
+                         keptMap: keptMap)
+    }
+
+    private func pushUndo(_ c: ReviewCheckpoint) {
+        undoStack.append(c)
+        if undoStack.count > Self.undoLimit { undoStack.removeFirst(undoStack.count - Self.undoLimit) }
+    }
+
+    /// Reverts the last review action. Returns false when there is nothing to undo or the kept list couldn't be
+    /// restored.
+    @discardableResult
+    public func undo() -> Bool {
+        guard canUndo, let c = undoStack.popLast() else { return false }
+        guard restore(c) else { undoStack.append(c); return false }
+        return true
+    }
+
+    @discardableResult
+    private func restore(_ c: ReviewCheckpoint) -> Bool {
+        let nowKept = Set(keptMap.keys), thenKept = Set(c.keptMap.keys)
+        let unkeep = nowKept.subtracting(thenKept)
+        let rekeep = c.suggestions.filter { thenKept.subtracting(nowKept).contains($0.id) }
+        if !unkeep.isEmpty, !unmarkKept(Array(unkeep)) { return false }
+        if !rekeep.isEmpty, !markKept(rekeep) { return false }
+        if let winner = c.swapWinner {
+            try? cache.deleteLabels(assetID: winner, source: PreferenceSources.videosSwap)
+        }
+        suggestions = c.suggestions
+        ticked = c.ticked
+        largestTicked = c.largestTicked
+        userRemoved = c.userRemoved
+        keepers = c.keepers
+        pairedForDeletion = c.pairedForDeletion
+        keptMap = c.keptMap
+        refreshKeptTotal()
+        regroup()
+        return true
     }
 }

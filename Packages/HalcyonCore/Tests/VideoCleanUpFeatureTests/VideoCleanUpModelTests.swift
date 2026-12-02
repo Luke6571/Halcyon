@@ -201,6 +201,49 @@ final class VideoCleanUpModelTests: XCTestCase {
                        ["dupC", "dupK", "acc"])
     }
 
+    // MARK: Undo (⌘Z)
+
+    func test_undo_toggleMoveKeepAll_inReverseOrder() throws {
+        let f = try makeModel()
+        let m = f.model
+        XCTAssertFalse(m.canUndo)
+        m.toggle("acc")
+        XCTAssertTrue(m.move("rec", to: .kept))
+        m.keepAll(.toDelete)
+        XCTAssertTrue(m.undo())
+        XCTAssertTrue(m.ticked.contains("dupC"))
+        XCTAssertEqual(Set(try f.cache.keptModificationDates().keys), ["rec"])
+        XCTAssertTrue(m.undo())
+        XCTAssertTrue(try f.cache.keptModificationDates().isEmpty)
+        XCTAssertTrue(m.undo())
+        XCTAssertTrue(m.ticked.contains("acc"))
+        XCTAssertFalse(m.canUndo)
+        XCTAssertFalse(m.undo())
+    }
+
+    func test_undo_swap_restoresKeeper_andRemovesSwapLabel() throws {
+        let f = try makeModel()
+        let m = f.model
+        XCTAssertTrue(m.swapKeeper("takeC"))
+        XCTAssertTrue(m.undo())
+        XCTAssertEqual(m.suggestions.first { $0.id == "takeC" }?.keeperID, "takeK")
+        XCTAssertFalse(m.ticked.contains("takeK"))
+        XCTAssertTrue(try f.cache.keptModificationDates().isEmpty)
+        XCTAssertFalse(try f.cache.labels().contains { $0.source == "videos-swap" })
+    }
+
+    func test_undo_deleteBoth_andLargestTick() throws {
+        let f = try makeModel()
+        let m = f.model
+        let before = Set(m.suggestions.map(\.id))
+        XCTAssertTrue(m.deleteBoth("dupC"))
+        m.toggleLargest("big")
+        XCTAssertTrue(m.undo())
+        XCTAssertFalse(m.largestTicked.contains("big"))
+        XCTAssertTrue(m.undo())
+        XCTAssertEqual(Set(m.suggestions.map(\.id)), before)
+    }
+
     func test_deleteBoth_refusedForFavouriteKeeper() throws {
         let f = try makeModel()
         let m = f.model

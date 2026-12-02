@@ -39,12 +39,6 @@ struct TrainView: View {
         .onKeyPress(characters: ["d", "D"]) { _ in act(isPair ? .removeBoth : .left) }
         .onKeyPress(characters: ["k", "K"]) { _ in act(isPair ? .keepBoth : .right) }
         .onKeyPress(.space) { act(.skip) }
-        .background {
-            // ⌘Z works while the card has focus.
-            Button("Undo") { Task { await model.undo() } }
-                .keyboardShortcut("z", modifiers: .command)
-                .opacity(0).accessibilityHidden(true)
-        }
     }
 
     // MARK: Header
@@ -167,7 +161,7 @@ struct TrainView: View {
                     .help("Neither is worth keeping: mark both for removal (D)")
                     .disabled(leaving)
             }
-            Text(isPair ? "← left is better · → right is better · D delete both · K keep both · Space skip · ⌘Z undo"
+            Text(isPair ? "← keep left, remove right · → keep right, remove left · D delete both · K keep both · Space skip · ⌘Z undo"
                         : "← remove · → keep · Space skip · ⌘Z undo")
                 .font(.callout).foregroundStyle(.secondary)
             if isPair {

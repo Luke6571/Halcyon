@@ -86,6 +86,9 @@ public final class CleanUpModel {
     private var userRemoved: Set<String> = []
     /// Ids the user queued together with "Delete both": the only case where a photo and its kept copy may go in one batch.
     private var pairedForDeletion: Set<String> = []
+    /// Review states to go back to with ⌘Z, most recent last.
+    private var undoStack: [ReviewCheckpoint] = []
+    private static let undoLimit = 100
     private var task: Task<Void, Never>?
     /// The most recently cancelled run, which may still be finishing; a new run waits for it.
     private var draining: Task<Void, Never>?
@@ -233,14 +236,21 @@ public final class CleanUpModel {
         case .toDelete, .maybe: items = self.items(tab, filter)
         case .kept: return
         }
-        guard !items.isEmpty, markKept(items) else { return }
+        guard !items.isEmpty else { return }
+        let checkpoint = makeCheckpoint()
+        guard markKept(items) else { return }
         recordKeepAll(items)
         ticked.subtract(items.map(\.id))
+        pushUndo(checkpoint)
     }
 
     public func unkeep(_ id: String) {
         guard state == .results, let s = suggestions.first(where: { $0.id == id }), isKept(s) else { return }
-        if unmarkKept([id]) { ticked.remove(id) }
+        let checkpoint = makeCheckpoint()
+        if unmarkKept([id]) {
+            ticked.remove(id)
+            pushUndo(checkpoint)
+        }
     }
 
     public func resetKept() {
@@ -251,6 +261,7 @@ public final class CleanUpModel {
             keptMap = [:]
             refreshKeptTotal()
             ticked.subtract(wasKept)
+            undoStack = []
         } catch {
             errorMessage = "Couldn't reset kept photos: \(error.localizedDescription)"
         }
@@ -259,6 +270,13 @@ public final class CleanUpModel {
     /// Returns true only if the item actually changed tabs.
     @discardableResult
     public func move(_ id: String, to tab: ResultsTab) -> Bool {
+        let checkpoint = makeCheckpoint()
+        guard moveWithoutUndo(id, to: tab) else { return false }
+        pushUndo(checkpoint)
+        return true
+    }
+
+    private func moveWithoutUndo(_ id: String, to tab: ResultsTab) -> Bool {
         guard state == .results, let s = suggestions.first(where: { $0.id == id }) else { return false }
         switch tab {
         case .kept:
@@ -299,6 +317,15 @@ public final class CleanUpModel {
     @discardableResult
     public func deleteBoth(_ id: String) -> Bool {
         guard let (s, keeper) = pairForKeeperChange(id) else { return false }
+        let checkpoint = makeCheckpoint()
+        // A half-done deleteBoth is rolled back, so it is one step either way.
+        guard deleteBoth(s, keeper) else { restore(checkpoint); return false }
+        pushUndo(checkpoint)
+        return true
+    }
+
+    private func deleteBoth(_ s: Suggestion, _ keeper: AssetInfo) -> Bool {
+        let id = s.id
         // Other copies compared against this keeper would lose their kept copy: never delete them implicitly.
         for other in suggestions where other.id != s.id && other.id != keeper.id && other.keeperID == keeper.id
             && !pairedForDeletion.contains(other.id) {
@@ -307,7 +334,7 @@ public final class CleanUpModel {
         }
         pairedForDeletion.formUnion([s.id, keeper.id])
         if let existing = suggestions.first(where: { $0.id == keeper.id }) {
-            guard move(existing.id, to: .toDelete) else { return false }
+            guard moveWithoutUndo(existing.id, to: .toDelete) else { return false }
         } else {
             if keptMap[keeper.id] != nil, !unmarkKept([keeper.id]) { return false }
             suggestions.append(Suggestion(
@@ -317,7 +344,7 @@ public final class CleanUpModel {
             keepers[s.id] = s.asset
             ticked.insert(keeper.id)
         }
-        guard move(id, to: .toDelete) else { regroup(); return false }
+        guard moveWithoutUndo(id, to: .toDelete) else { regroup(); return false }
         regroup()
         return true
     }
@@ -326,6 +353,8 @@ public final class CleanUpModel {
     @discardableResult
     public func swapKeeper(_ id: String) -> Bool {
         guard let (s, keeper) = pairForKeeperChange(id) else { return false }
+        var checkpoint = makeCheckpoint()
+        checkpoint.swap = (winner: s.id, loser: keeper.id)
         if !isKept(s) {
             guard markKept([s]) else { return false }
         }
@@ -359,6 +388,7 @@ public final class CleanUpModel {
         }
         ticked.insert(keeper.id)
         regroup()
+        pushUndo(checkpoint)
         return true
     }
 
@@ -378,6 +408,7 @@ public final class CleanUpModel {
         if case .analysing = state { return }
         if state == .deleting || state == .needsAccess { return }
         state = .analysing(AnalysisProgress(processed: 0, total: 0, phase: .readingLibrary))
+        undoStack = []
         errorMessage = nil
         noticeMessage = nil
         runID += 1
@@ -449,6 +480,7 @@ public final class CleanUpModel {
     public func toggle(_ id: String) {
         guard state == .results else { return }
         guard let s = suggestions.first(where: { $0.id == id }), !isKept(s) else { return }
+        pushUndo(makeCheckpoint())
         if ticked.contains(id) {
             ticked.remove(id)
             if s.startsTicked { userRemoved.insert(id) }
@@ -524,6 +556,7 @@ public final class CleanUpModel {
 
         do {
             let reported = try await library.delete(ids: safe)
+            undoStack = []
             let removed = Set(safe)
             recordDeleteLabels(safeSuggestions, deleted: reported.intersection(removed), snapshots: snapshots)
             suggestions.removeAll { removed.contains($0.id) }
@@ -580,6 +613,7 @@ public final class CleanUpModel {
     @_spi(Testing) public func applyForTesting(_ result: AnalysisResult) { apply(result) }
 
     private func apply(_ result: AnalysisResult) {
+        undoStack = []
         suggestions = result.suggestions
         keepers = result.keepers
         qualityByID = result.quality
@@ -637,5 +671,64 @@ public final class CleanUpModel {
             let x = best(a), y = best(b)
             return x != y ? x > y : byDate(a, b)
         }
+    }
+
+    // MARK: Undo
+
+    /// Everything a review action can change, so ⌘Z can put it back.
+    private struct ReviewCheckpoint {
+        var suggestions: [Suggestion]
+        var ticked: Set<String>
+        var userRemoved: Set<String>
+        var keepers: [String: AssetInfo]
+        var pairedForDeletion: Set<String>
+        var keptMap: [String: TimeInterval?]
+        /// Set for a swap: its preference labels are removed on undo.
+        var swap: (winner: String, loser: String)?
+    }
+
+    /// True when there is a review action to undo.
+    public var canUndo: Bool { state == .results && !undoStack.isEmpty }
+
+    private func makeCheckpoint() -> ReviewCheckpoint {
+        ReviewCheckpoint(suggestions: suggestions, ticked: ticked, userRemoved: userRemoved, keepers: keepers,
+                         pairedForDeletion: pairedForDeletion, keptMap: keptMap)
+    }
+
+    private func pushUndo(_ c: ReviewCheckpoint) {
+        undoStack.append(c)
+        if undoStack.count > Self.undoLimit { undoStack.removeFirst(undoStack.count - Self.undoLimit) }
+    }
+
+    /// Reverts the last review action (tick, move, keep all, delete both, swap). Returns false when there is
+    /// nothing to undo or the kept list couldn't be restored.
+    @discardableResult
+    public func undo() -> Bool {
+        guard canUndo, let c = undoStack.popLast() else { return false }
+        guard restore(c) else { undoStack.append(c); return false }
+        return true
+    }
+
+    /// Puts the review state back, including the stored kept list; false if the store couldn't be updated.
+    @discardableResult
+    private func restore(_ c: ReviewCheckpoint) -> Bool {
+        let nowKept = Set(keptMap.keys), thenKept = Set(c.keptMap.keys)
+        let unkeep = nowKept.subtracting(thenKept)
+        let rekeep = c.suggestions.filter { thenKept.subtracting(nowKept).contains($0.id) }
+        if !unkeep.isEmpty, !unmarkKept(Array(unkeep)) { return false }
+        if !rekeep.isEmpty, !markKept(rekeep) { return false }
+        if let swap = c.swap {
+            try? cache.deleteLabels(assetID: swap.winner, source: PreferenceSources.viewerSwap)
+            try? cache.deletePair(winnerID: swap.winner, loserID: swap.loser, source: PreferenceSources.viewerSwap)
+        }
+        suggestions = c.suggestions
+        ticked = c.ticked
+        userRemoved = c.userRemoved
+        keepers = c.keepers
+        pairedForDeletion = c.pairedForDeletion
+        keptMap = c.keptMap
+        refreshKeptTotal()
+        regroup()
+        return true
     }
 }

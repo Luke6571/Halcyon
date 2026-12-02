@@ -40,3 +40,23 @@ private struct EntranceModifier: ViewModifier {
             }
     }
 }
+
+extension View {
+    /// Keeps the item with `id` in view: when it changes (e.g. arrow keys), the enclosed scroll view scrolls just
+    /// enough to show it. Apply to a ScrollView whose items use the same ids.
+    func followSelection(_ id: String?) -> some View { modifier(FollowSelection(id: id)) }
+}
+
+private struct FollowSelection: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let id: String?
+
+    func body(content: Content) -> some View {
+        ScrollViewReader { proxy in
+            content.onChange(of: id) { _, new in
+                guard let new else { return }
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { proxy.scrollTo(new) }
+            }
+        }
+    }
+}
